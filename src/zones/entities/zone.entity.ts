@@ -4,7 +4,10 @@ import {
   PrimaryGeneratedColumn,
   CreateDateColumn,
   UpdateDateColumn,
+  OneToMany,
 } from 'typeorm';
+
+import { Evidence } from 'evidences/entities/evidence.entity';
 
 @Entity({ name: 'zones' })
 export class Zone {
@@ -22,4 +25,7 @@ export class Zone {
 
   @UpdateDateColumn()
   updatedAt: Date;
+
+  @OneToMany(() => Evidence, (evidence) => evidence.zone)
+  evidences: Evidence[];
 }
