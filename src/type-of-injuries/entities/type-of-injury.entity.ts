@@ -4,14 +4,19 @@ import {
   PrimaryGeneratedColumn,
   CreateDateColumn,
   UpdateDateColumn,
+  OneToMany,
 } from 'typeorm';
 
-@Entity({ name: 'type-of-injuries' })
+import { Ciael } from 'ciaels/entities/ciael.entity';
+
+@Entity({ name: 'type_of_injuries' })
 export class TypeOfInjury {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column()
+  @Column({
+    unique: true,
+  })
   name: string;
 
   @Column({ default: true })
@@ -22,4 +27,7 @@ export class TypeOfInjury {
 
   @UpdateDateColumn()
   updatedAt: Date;
+
+  @OneToMany(() => Ciael, (ciael) => ciael.typeOfInjury)
+  ciaels: Ciael[];
 }
