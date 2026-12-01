@@ -1452,6 +1452,15 @@ describe('DashboardService: reglas y resultados de reportes', () => {
       });
     });
 
+    it('el ranking de responsables cuenta solo hallazgos de la planta (total, mes actual y anterior)', async () => {
+      query.mockResolvedValue([]);
+
+      await service.findRankingOfResponsibles(1);
+
+      const [sql] = query.mock.calls[0] as [string];
+      expect(sql.match(/e\."manufacturingPlantId" = \$1/g)).toHaveLength(3);
+    });
+
     it.each([
       ['findGlobalSummary', [1], 'single'],
       ['findCriticalZones', [1], 'list'],

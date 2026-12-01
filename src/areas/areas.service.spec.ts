@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { FindOperator } from 'typeorm';
 
 import {
+  buildManufacturingPlant,
   buildUser,
   createServiceTestingModule,
   mockProvider,
@@ -16,7 +17,14 @@ describe('AreasService', () => {
   let service: AreasService;
   let areas: RepositoryMock<Area>;
   let plants: jest.Mocked<ManufacturingPlantsService>;
-  const user = buildUser({ id: 10 });
+  // Administra las plantas 1 y 2; la 3 es ajena.
+  const user = buildUser({
+    id: 10,
+    manufacturingPlants: [
+      buildManufacturingPlant({ id: 1 }),
+      buildManufacturingPlant({ id: 2 }),
+    ],
+  });
   const as = <R>(fn: () => R): Promise<Awaited<R>> =>
     runAsUser(user, fn as () => Promise<Awaited<R>>);
   const qb = () => areas.queryBuilder;
@@ -180,6 +188,38 @@ describe('AreasService', () => {
         zoomLevel: 2,
         coordinateY: 3,
       });
+    });
+  });
+
+  describe('solo en las plantas del usuario', () => {
+    it('crear en una planta ajena responde 404 sin guardar', async () => {
+      await expect(
+        as(() => service.create({ name: 'X', manufacturingPlantId: 3 })),
+      ).rejects.toThrow(new NotFoundException('Planta no encontrada'));
+      expect(areas.save).not.toHaveBeenCalled();
+    });
+
+    it('editar o desactivar un área de otra planta responde 404', async () => {
+      areas.findOne.mockResolvedValue(
+        stored({ manufacturingPlant: { id: 3 } as never }),
+      );
+
+      for (const call of [
+        () => service.update(4, { name: 'X' }),
+        () => service.remove(4),
+      ]) {
+        await expect(as(call)).rejects.toThrow(
+          new NotFoundException('Área #4 no encontrada'),
+        );
+      }
+      expect(areas.save).not.toHaveBeenCalled();
+    });
+
+    it('mover un área propia a una planta ajena responde 404', async () => {
+      await expect(
+        as(() => service.update(4, { manufacturingPlantId: 3 })),
+      ).rejects.toThrow(new NotFoundException('Planta no encontrada'));
+      expect(areas.save).not.toHaveBeenCalled();
     });
   });
 

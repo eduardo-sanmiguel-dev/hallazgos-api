@@ -1,7 +1,8 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { FindOperator, type ObjectLiteral } from 'typeorm';
+import { FindOperator, In, type ObjectLiteral } from 'typeorm';
 
 import {
+  buildManufacturingPlant,
   buildUser,
   createServiceTestingModule,
   type RepositoryMock,
@@ -57,7 +58,15 @@ describe('CiaelsService', () => {
   let repo: <E extends ObjectLiteral>(entity: new () => E) => RepositoryMock<E>;
   let ciaels: RepositoryMock<Ciael>;
 
-  const creator = buildUser({ id: 10 });
+  // Usuario de las plantas 1 y 4; el dto registra en la 1.
+  const creator = buildUser({
+    id: 10,
+    manufacturingPlants: [
+      buildManufacturingPlant({ id: 1 }),
+      buildManufacturingPlant({ id: 4 }),
+    ],
+  });
+  const asCreator = <T>(fn: () => T) => runAsUser(creator, fn);
 
   const dto = {
     manufacturingPlantId: 1,
@@ -142,7 +151,40 @@ describe('CiaelsService', () => {
   });
 
   const create = (body: object = dto) =>
-    runAsUser(creator, () => service.create(body as never));
+    asCreator(() => service.create(body as never));
+
+  describe('create: solo dentro de las plantas de quien registra', () => {
+    it('en una planta ajena responde 404 sin consultar ni guardar nada', async () => {
+      await expect(create({ ...dto, manufacturingPlantId: 2 })).rejects.toThrow(
+        new NotFoundException('Planta no encontrada'),
+      );
+      expect(repo(ManufacturingPlant).findOne).not.toHaveBeenCalled();
+      expect(ciaels.save).not.toHaveBeenCalled();
+    });
+
+    it('el colaborador y la zona deben ser de la planta del registro', async () => {
+      await create();
+
+      expect(repo(Employee).findOne).toHaveBeenCalledWith({
+        where: { id: 3, isActive: true, manufacturingPlants: { id: 1 } },
+      });
+      expect(repo(Zone).findOne).toHaveBeenCalledWith({
+        where: { id: 6, isActive: true, manufacturingPlant: { id: 1 } },
+      });
+    });
+
+    it('el líder de área y el gestor deben ser usuarios de las plantas de quien registra', async () => {
+      await create({ ...dto, managerId: 20 });
+
+      const ownPlants = { id: In([1, 4]) };
+      expect(repo(User).findOne).toHaveBeenNthCalledWith(1, {
+        where: { id: 15, isActive: true, manufacturingPlants: ownPlants },
+      });
+      expect(repo(User).findOne).toHaveBeenNthCalledWith(2, {
+        where: { id: 20, isActive: true, manufacturingPlants: ownPlants },
+      });
+    });
+  });
 
   describe('create', () => {
     it('guarda el registro con sus catálogos, quien lo crea y la antigüedad en meses', async () => {
@@ -255,28 +297,49 @@ describe('CiaelsService', () => {
     const whereOf = (mock: { mock: { calls: unknown[][] } }) =>
       (mock.mock.calls[0][0] as { where: Record<string, unknown>[] }).where;
 
-    it('sin filtros consulta todo, del más reciente al más antiguo', async () => {
-      await service.findAll();
+    it('sin filtros consulta las plantas del usuario, del más reciente al más antiguo', async () => {
+      await asCreator(() => service.findAll());
 
-      expect(whereOf(ciaels.find)).toEqual([{}]);
+      expect(whereOf(ciaels.find)).toEqual([
+        { manufacturingPlant: { id: In([1, 4]) } },
+      ]);
       expect(ciaels.find.mock.calls[0][0].order).toEqual({
         createdAt: 'DESC',
         id: 'DESC',
       });
     });
 
+    it.each<[string, () => Promise<unknown>]>([
+      ['el listado', () => service.findAll({ manufacturingPlantId: 2 })],
+      [
+        'el paginado',
+        () => service.findAllPaginated({ manufacturingPlantId: 2 }),
+      ],
+    ])(
+      'pedir una planta ajena en %s responde 404 sin consultar',
+      async (_case, call) => {
+        await expect(asCreator(call)).rejects.toThrow(
+          new NotFoundException('Planta no encontrada'),
+        );
+        expect(ciaels.find).not.toHaveBeenCalled();
+        expect(ciaels.findAndCount).not.toHaveBeenCalled();
+      },
+    );
+
     it('filtra por planta, tipo de evento, zona y rango de fechas', async () => {
-      await service.findAll({
-        manufacturingPlantId: 1,
-        typeOfEventId: 2,
-        zoneId: 3,
-        startDate: '2026-01-01',
-        endDate: '2026-12-31',
-      });
+      await asCreator(() =>
+        service.findAll({
+          manufacturingPlantId: 4,
+          typeOfEventId: 2,
+          zoneId: 3,
+          startDate: '2026-01-01',
+          endDate: '2026-12-31',
+        }),
+      );
 
       const [where] = whereOf(ciaels.find);
       expect(where).toMatchObject({
-        manufacturingPlant: { id: 1 },
+        manufacturingPlant: { id: 4 },
         typeOfEvent: { id: 2 },
         zone: { id: 3 },
       });
@@ -289,19 +352,22 @@ describe('CiaelsService', () => {
     });
 
     it('solo fecha final compara hasta ese día', async () => {
-      await service.findAll({ endDate: '2026-12-31' });
+      await asCreator(() => service.findAll({ endDate: '2026-12-31' }));
 
       const eventDate = whereOf(ciaels.find)[0]
         .eventDate as FindOperator<unknown>;
       expect(eventDate.getSql('d')).toBe('d <= :endDate');
     });
 
-    it('buscar colaborador busca por nombre o por número', async () => {
-      await service.findAll({ employee: '  Ana ' });
+    it('buscar colaborador busca por nombre o por número, ambos dentro de las plantas del usuario', async () => {
+      await asCreator(() => service.findAll({ employee: '  Ana ' }));
 
       const [byName, byCode] = whereOf(ciaels.find) as {
+        manufacturingPlant: unknown;
         employee: { name?: FindOperator<string>; code?: FindOperator<string> };
       }[];
+      expect(byName.manufacturingPlant).toEqual({ id: In([1, 4]) });
+      expect(byCode.manufacturingPlant).toEqual({ id: In([1, 4]) });
       expect(byName.employee.name.value).toBe('%Ana%');
       expect(byCode.employee.code.getSql('c')).toBe(
         'CAST(c AS TEXT) ILIKE :code',
@@ -315,7 +381,7 @@ describe('CiaelsService', () => {
       ciaels.findAndCount.mockResolvedValue([[{ id: 1 }] as never, 31]);
 
       await expect(
-        service.findAllPaginated({ page: 3, limit: 10 }),
+        asCreator(() => service.findAllPaginated({ page: 3, limit: 10 })),
       ).resolves.toEqual({ data: [{ id: 1 }], count: 31 });
       expect(ciaels.findAndCount.mock.calls[0][0]).toMatchObject({
         take: 10,
@@ -323,14 +389,19 @@ describe('CiaelsService', () => {
       });
     });
 
-    it('paginado con limit -1 (o sin límite) devuelve todo', async () => {
-      await service.findAllPaginated({});
+    it('paginado con limit -1 (o sin límite) devuelve todo lo de sus plantas', async () => {
+      await asCreator(() => service.findAllPaginated({}));
 
       expect(ciaels.findAndCount.mock.calls[0][0]).not.toHaveProperty('take');
+      expect(whereOf(ciaels.findAndCount)).toEqual([
+        { manufacturingPlant: { id: In([1, 4]) } },
+      ]);
     });
 
     it('paginado ordena por la columna pedida, incluso de una relación anidada', async () => {
-      await service.findAllPaginated({ orderBy: 'area', order: 'desc' });
+      await asCreator(() =>
+        service.findAllPaginated({ orderBy: 'area', order: 'desc' }),
+      );
 
       expect(ciaels.findAndCount.mock.calls[0][0].order).toEqual({
         zone: { area: { name: { direction: 'DESC', nulls: 'LAST' } } },
@@ -340,14 +411,20 @@ describe('CiaelsService', () => {
   });
 
   describe('findOne', () => {
-    it('devuelve el registro', async () => {
-      await expect(service.findOne(5)).resolves.toMatchObject({ id: 5 });
+    it('devuelve el registro buscándolo solo en las plantas del usuario', async () => {
+      await expect(asCreator(() => service.findOne(5))).resolves.toMatchObject({
+        id: 5,
+      });
+      expect(ciaels.findOne.mock.calls[0][0].where).toEqual({
+        id: 5,
+        manufacturingPlant: { id: In([1, 4]) },
+      });
     });
 
-    it('uno inexistente responde 404 (antes 200 sin cuerpo)', async () => {
+    it('uno inexistente o de otra planta responde 404 (antes 200 sin cuerpo)', async () => {
       ciaels.findOne.mockResolvedValue(null);
 
-      await expect(service.findOne(5)).rejects.toThrow(
+      await expect(asCreator(() => service.findOne(5))).rejects.toThrow(
         new NotFoundException('Registro CIAEL #5 no encontrado'),
       );
     });

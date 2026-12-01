@@ -8,10 +8,23 @@ import { randomUUID } from 'crypto';
 import { open, unlink } from 'fs/promises';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
+import sharp from 'sharp';
 
 const EVIDENCE_IMAGES_DIR = './public/static/images/evidences';
 
 const MAX_IMAGE_SIZE = 2 * 1024 * 1024; // 2 MB
+
+/**
+ * Píxeles máximos de una imagen (ancho × alto). Los 2 MB limitan el archivo,
+ * no la imagen: un PNG de un solo color de <1 MB puede declarar 16 383 ×
+ * 16 383 px (268 MP) y obligar a decodificar ~800 MB en memoria al convertir
+ * o hacer miniaturas. La UI sube fotos de hasta 1920 px de lado (~3.7 MP);
+ * 40 MP deja holgura para fotos antiguas sin comprimir.
+ */
+export const MAX_IMAGE_PIXELS = 40_000_000;
+
+const TOO_LARGE_IMAGE_MESSAGE =
+  'La imagen tiene demasiados píxeles (máximo 40 megapíxeles). Usa una foto de menor resolución.';
 
 // Mismos tipos que ya sube la UI: jpg/jpeg, png y webp.
 const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
@@ -65,6 +78,9 @@ const readHeader = async (path: string) => {
   }
 };
 
+/** Borra el archivo subido que se rechaza (si ya no está, no importa). */
+const discard = (path: string) => unlink(path).catch(() => undefined);
+
 /**
  * Valida el contenido del archivo ya guardado; si no es una imagen permitida
  * lo borra y responde 400. La extensión sola no basta (se puede renombrar un
@@ -76,8 +92,20 @@ export class ImageFileValidationPipe implements PipeTransform {
     if (!file?.path) return file;
 
     if (!isAllowedImageContent(await readHeader(file.path))) {
-      await unlink(file.path).catch(() => undefined);
+      await discard(file.path);
       throw new BadRequestException(INVALID_IMAGE_MESSAGE);
+    }
+
+    // Dimensiones desde el encabezado (sin decodificar la imagen). Una que
+    // no se puede leer tampoco es una imagen válida.
+    const { width, height } = await sharp(file.path)
+      .metadata()
+      .catch(() => ({ width: undefined, height: undefined }));
+    if (!width || !height || width * height > MAX_IMAGE_PIXELS) {
+      await discard(file.path);
+      throw new BadRequestException(
+        width && height ? TOO_LARGE_IMAGE_MESSAGE : INVALID_IMAGE_MESSAGE,
+      );
     }
 
     return file;

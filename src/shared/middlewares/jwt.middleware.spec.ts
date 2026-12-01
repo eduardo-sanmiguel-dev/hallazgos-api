@@ -145,7 +145,23 @@ describe('JwtMiddleware', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it('acepta el token con la versión vigente y los anteriores al cambio si la versión es 0', async () => {
+  it('rechaza un token de sesión sin versión aunque el usuario tenga versión 0', async () => {
+    usersService.findSessionUser.mockResolvedValue(
+      buildUser({ id: 7, tokenVersion: 0 }),
+    );
+    const next = jest.fn();
+    const withoutVersion = jwt.sign({ userId: 7, purpose: 'session' }, SECRET, {
+      algorithm: 'HS256',
+      expiresIn: 60,
+    });
+
+    await expect(
+      middleware.use(request({ cookie: withoutVersion }), response, next),
+    ).rejects.toThrow(sessionEndedException());
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('acepta el token con la versión vigente', async () => {
     const next = jest.fn();
     usersService.findSessionUser.mockResolvedValue(
       buildUser({ id: 7, tokenVersion: 2 }),
@@ -156,15 +172,6 @@ describe('JwtMiddleware', () => {
       next,
     );
 
-    usersService.findSessionUser.mockResolvedValue(
-      buildUser({ id: 7, tokenVersion: 0 }),
-    );
-    const legacy = jwt.sign({ userId: 7, purpose: 'session' }, SECRET, {
-      algorithm: 'HS256',
-      expiresIn: 60,
-    });
-    await middleware.use(request({ cookie: legacy }), response, next);
-
-    expect(next).toHaveBeenCalledTimes(2);
+    expect(next).toHaveBeenCalledTimes(1);
   });
 });

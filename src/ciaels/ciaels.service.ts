@@ -7,7 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { RequestContextService } from '../shared/services/request-context.service.js';
 
-import { type FindOptionsWhere, ILike, Raw, Repository } from 'typeorm';
+import { type FindOptionsWhere, ILike, In, Raw, Repository } from 'typeorm';
 
 import { ManufacturingPlant } from '../manufacturing-plants/entities/manufacturing-plant.entity.js';
 import { AccidentPosition } from '../accident-positions/entities/accident-position.entity.js';
@@ -205,8 +205,17 @@ export class CiaelsService {
       throw new BadRequestException('Selecciona la máquina o equipo.');
     }
 
+    // Solo en una planta propia; el colaborador y la zona deben ser de esa
+    // planta, y el líder y el gestor, usuarios de las plantas de quien
+    // registra (los mismos que lista GET /users).
+    const plantId =
+      this.requestContext.assertManufacturingPlant(manufacturingPlantId);
+    const ownPlantUsers = {
+      id: In(this.requestContext.manufacturingPlantIds),
+    };
+
     const manufacturingPlant = await this.manufacturingPlantRepository.findOne({
-      where: { id: manufacturingPlantId, isActive: true },
+      where: { id: plantId, isActive: true },
     });
 
     if (!manufacturingPlant) {
@@ -226,7 +235,11 @@ export class CiaelsService {
     }
 
     const employee = await this.employeeRepository.findOne({
-      where: { id: employeeId, isActive: true },
+      where: {
+        id: employeeId,
+        isActive: true,
+        manufacturingPlants: { id: plantId },
+      },
     });
 
     if (!employee) {
@@ -244,7 +257,11 @@ export class CiaelsService {
     }
 
     const zone = await this.zoneRepository.findOne({
-      where: { id: zoneId, isActive: true },
+      where: {
+        id: zoneId,
+        isActive: true,
+        manufacturingPlant: { id: plantId },
+      },
     });
 
     if (!zone) {
@@ -342,7 +359,11 @@ export class CiaelsService {
     }
 
     const areaLeader = await this.userRepository.findOne({
-      where: { id: areaLeaderId, isActive: true },
+      where: {
+        id: areaLeaderId,
+        isActive: true,
+        manufacturingPlants: ownPlantUsers,
+      },
     });
 
     if (!areaLeader) {
@@ -374,7 +395,11 @@ export class CiaelsService {
     let manager: User;
     if (managerId) {
       manager = await this.userRepository.findOne({
-        where: { id: managerId, isActive: true },
+        where: {
+          id: managerId,
+          isActive: true,
+          manufacturingPlants: ownPlantUsers,
+        },
       });
 
       if (!manager) {
@@ -447,10 +472,14 @@ export class CiaelsService {
       filtersCiaelDto;
     const employee = (filtersCiaelDto.employee ?? '').trim();
 
+    // Siempre dentro de las plantas del usuario; una planta ajena pedida en
+    // el filtro responde 404, como UserPlantPipe.
     const base: FindOptionsWhere<Ciael> = {
-      ...(manufacturingPlantId && {
-        manufacturingPlant: { id: Number(manufacturingPlantId) },
-      }),
+      manufacturingPlant: {
+        id: manufacturingPlantId
+          ? this.requestContext.assertManufacturingPlant(manufacturingPlantId)
+          : In(this.requestContext.manufacturingPlantIds),
+      },
       ...(typeOfEventId && { typeOfEvent: { id: Number(typeOfEventId) } }),
       ...(zoneId && { zone: { id: Number(zoneId) } }),
       // Raw evita el transformer de eventDate; compara contra la columna date.
@@ -515,8 +544,14 @@ export class CiaelsService {
   }
 
   async findOne(id: number) {
+    // Un registro de otra planta responde 404, igual que uno inexistente.
     const ciael = await this.ciaelRepository.findOne({
-      where: { id },
+      where: {
+        id,
+        manufacturingPlant: {
+          id: In(this.requestContext.manufacturingPlantIds),
+        },
+      },
       select: this.select,
       relations: this.relations,
     });

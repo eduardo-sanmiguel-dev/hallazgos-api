@@ -14,7 +14,9 @@ import {
   Query,
   UploadedFile,
   UseInterceptors,
+  UseGuards,
 } from '@nestjs/common';
+import { AdminGuard } from '../shared/guards/admin.guard.js';
 
 import { CreateIcsDto, FiltersIcsDto, UpdateIcsDto } from './dto/index.js';
 import { IcsService } from './ics.service.js';
@@ -29,6 +31,7 @@ export class IcsController {
   constructor(private readonly icsService: IcsService) {}
 
   @Post()
+  @UseGuards(AdminGuard)
   @Idempotent()
   @UseInterceptors(
     TracedFileInterceptor('file', imageUploadOptions('evidence')),
@@ -58,11 +61,13 @@ export class IcsController {
   }
 
   @Patch(':id')
+  @UseGuards(AdminGuard)
   update(@Param('id') id: string, @Body() updateIcsDto: UpdateIcsDto) {
     return this.icsService.update(+id, updateIcsDto);
   }
 
   @Delete(':id')
+  @UseGuards(AdminGuard)
   remove(@Param('id') id: string) {
     return this.icsService.remove(+id);
   }

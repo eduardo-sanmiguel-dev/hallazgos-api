@@ -91,6 +91,8 @@ export class AreasService {
       throw new BadRequestException('El nombre del área es obligatorio');
     }
 
+    // Solo en una planta propia (los catálogos se administran por planta).
+    this.requestContext.assertManufacturingPlant(manufacturingPlantId);
     await this.manufacturingPlantsService.findOne(manufacturingPlantId);
 
     await this.validateUniqueActiveName(name, manufacturingPlantId);
@@ -154,6 +156,15 @@ export class AreasService {
   async update(id: number, updateAreaDto: UpdateAreaDto): Promise<Area> {
     const updatedBy = this.requestContext.userId;
     const areaCurrent = await this.findOne(id);
+    this.requestContext.assertOwnPlantRecord(
+      areaCurrent.manufacturingPlant.id,
+      `Área #${id} no encontrada`,
+    );
+    if (updateAreaDto.manufacturingPlantId) {
+      this.requestContext.assertManufacturingPlant(
+        updateAreaDto.manufacturingPlantId,
+      );
+    }
 
     const manufacturingPlantId =
       updateAreaDto.manufacturingPlantId || areaCurrent.manufacturingPlant.id;
@@ -193,6 +204,10 @@ export class AreasService {
   async remove(id: number): Promise<Area> {
     const updatedBy = this.requestContext.userId;
     const area = await this.findOne(id);
+    this.requestContext.assertOwnPlantRecord(
+      area.manufacturingPlant.id,
+      `Área #${id} no encontrada`,
+    );
 
     area.isActive = false;
     area.updatedBy = { id: updatedBy } as User;

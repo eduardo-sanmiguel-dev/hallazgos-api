@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { ROLE_ADMINISTRADOR } from '../constants/index.js';
@@ -53,6 +53,25 @@ describe('RequestContextService', () => {
           expect(() => service.assertManufacturingPlant(id)).toThrow(
             'Planta no encontrada',
           );
+      },
+    );
+  });
+  it('un registro de otra planta responde 404 con el mensaje del registro', () => {
+    RequestContextService.run(
+      {
+        user: { id: 1, manufacturingPlants: [{ id: 1 }] },
+      } as unknown as Request,
+      () => {
+        expect(() =>
+          service.assertOwnPlantRecord(1, 'Zona #5 no encontrada'),
+        ).not.toThrow();
+        // Ids de la base pueden llegar como texto.
+        expect(() =>
+          service.assertOwnPlantRecord('1' as never, 'x'),
+        ).not.toThrow();
+        expect(() =>
+          service.assertOwnPlantRecord(2, 'Zona #5 no encontrada'),
+        ).toThrow(new NotFoundException('Zona #5 no encontrada'));
       },
     );
   });

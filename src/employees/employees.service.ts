@@ -20,6 +20,7 @@ import { scopePlantIds } from '../shared/utils/index.js';
 
 import { Employee, EmployeeArea, EmployeePosition } from './entities/index.js';
 import { Genre } from '../genres/entities/genre.entity.js';
+import type { ManufacturingPlant } from '../manufacturing-plants/entities/manufacturing-plant.entity.js';
 import {
   CreateEmployeeDto,
   FiltersEmployeeDto,
@@ -121,8 +122,7 @@ export class EmployeesService {
       manufacturingPlantsIds,
     } = createEmployeeDto;
 
-    const manufacturingPlants =
-      this.requestContext.userOrNull?.manufacturingPlants;
+    const manufacturingPlants = this.ownPlants(manufacturingPlantsIds);
 
     const area = await this.findCatalog(
       this.employeeAreaRepository,
@@ -149,9 +149,7 @@ export class EmployeesService {
       area,
       position,
       gender,
-      manufacturingPlants: manufacturingPlants.filter((mp) =>
-        manufacturingPlantsIds.includes(mp.id),
-      ),
+      manufacturingPlants,
     });
     try {
       await this.employeeRepository.save(employee);
@@ -160,6 +158,44 @@ export class EmployeesService {
     }
 
     return employee;
+  }
+
+  /**
+   * Plantas pedidas, todas del usuario en sesión. Una ajena responde 404
+   * (antes se descartaba en silencio y, si todas lo eran, el colaborador
+   * quedaba sin plantas e invisible para todos).
+   */
+  private ownPlants(ids: number[]): ManufacturingPlant[] {
+    const own = this.requestContext.user.manufacturingPlants;
+    const ownIds = own.map(({ id }) => id);
+    if (ids.some((id) => !ownIds.includes(id))) {
+      throw new NotFoundException('Planta no encontrada');
+    }
+    return own.filter(({ id }) => ids.includes(id));
+  }
+
+  /**
+   * Plantas con las que queda el colaborador al editar: las que el usuario
+   * no administra se conservan tal cual y las suyas se reemplazan por las
+   * pedidas. Se leen aparte: el findOne de la edición solo trae las del
+   * usuario (su filtro por planta reutiliza el join de la relación).
+   */
+  private async plantsAfterUpdate(
+    id: number,
+    requestedIds: number[],
+  ): Promise<ManufacturingPlant[]> {
+    const requested = this.ownPlants(requestedIds);
+    const ownIds = this.requestContext.manufacturingPlantIds;
+    const current = await this.employeeRepository.findOne({
+      where: { id },
+      relations: ['manufacturingPlants'],
+      select: { id: true, manufacturingPlants: { id: true } },
+    });
+    // Existe: la edición ya lo encontró con findOne.
+    const outside = current.manufacturingPlants.filter(
+      ({ id: plantId }) => !ownIds.includes(plantId),
+    );
+    return [...outside, ...requested];
   }
 
   private handleDuplicateCode(error: any, code: number | string): never {
@@ -346,8 +382,13 @@ export class EmployeesService {
       manufacturingPlantsIds,
     } = updateEmployeeDto;
 
-    const manufacturingPlants =
-      this.requestContext.userOrNull?.manufacturingPlants;
+    // findOne trae solo las plantas del usuario: guardar ese arreglo borraría
+    // las demás del colaborador. Sin plantas en la petición la relación no
+    // se toca; con plantas, se conservan las que el usuario no administra.
+    const { manufacturingPlants: visiblePlants, ...fields } = employee;
+    const manufacturingPlants = manufacturingPlantsIds
+      ? await this.plantsAfterUpdate(id, manufacturingPlantsIds)
+      : undefined;
 
     // Lo que no se envía conserva su valor actual (antes, sin areaId se
     // asignaba cualquier área y sin plantas respondía 500).
@@ -368,7 +409,7 @@ export class EmployeesService {
       (await this.findCatalog(this.genreRepository, genderId, 'Género')) ??
       employee.gender;
 
-    Object.assign(employee, {
+    Object.assign(fields, {
       ...(code !== undefined && { code }),
       ...(name !== undefined && { name }),
       ...(birthdate !== undefined && { birthdate }),
@@ -376,15 +417,23 @@ export class EmployeesService {
       area,
       position,
       gender,
-      ...(manufacturingPlantsIds && {
-        manufacturingPlants: manufacturingPlants.filter((mp) =>
-          manufacturingPlantsIds.includes(mp.id),
-        ),
-      }),
     });
 
     try {
-      return await this.employeeRepository.save({ ...employee });
+      const saved = await this.employeeRepository.save({
+        ...fields,
+        ...(manufacturingPlants && { manufacturingPlants }),
+      });
+      // La respuesta muestra solo las plantas del usuario, como antes.
+      const ownIds = this.requestContext.manufacturingPlantIds;
+      return {
+        ...saved,
+        manufacturingPlants: manufacturingPlants
+          ? manufacturingPlants.filter(({ id: plantId }) =>
+              ownIds.includes(plantId),
+            )
+          : visiblePlants,
+      };
     } catch (error) {
       this.handleDuplicateCode(error, code);
     }

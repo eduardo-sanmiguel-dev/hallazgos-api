@@ -1,4 +1,5 @@
 import {
+  buildAdmin,
   createHttpTestApp,
   describeCrudContract,
   mockProvider,
@@ -19,6 +20,7 @@ const valid = {
 
 describeCrudContract({
   path: '/employees',
+  user: buildAdmin({ id: 10 }),
   controller: EmployeesController,
   service: EmployeesService,
   create: {
@@ -60,6 +62,7 @@ describe('EmployeesController: catálogos', () => {
     const http = await createHttpTestApp({
       controllers: [EmployeesController],
       providers: [mockProvider(EmployeesService)],
+      user: buildAdmin(),
     });
     const service = http.get(EmployeesService);
     service.findCatalogs.mockResolvedValue({ areas: [] } as never);
@@ -75,6 +78,7 @@ describe('EmployeesController: catálogos', () => {
     const http = await createHttpTestApp({
       controllers: [EmployeesController],
       providers: [mockProvider(EmployeesService)],
+      user: buildAdmin(),
     });
     const service = http.get(EmployeesService);
 
@@ -88,6 +92,7 @@ describe('EmployeesController: catálogos', () => {
     const http = await createHttpTestApp({
       controllers: [EmployeesController],
       providers: [mockProvider(EmployeesService)],
+      user: buildAdmin(),
     });
     const service = http.get(EmployeesService);
     service.seed.mockResolvedValue({ message: 'ok' });
@@ -104,6 +109,7 @@ describe('EmployeesController: paginación', () => {
     http = await createHttpTestApp({
       controllers: [EmployeesController],
       providers: [mockProvider(EmployeesService)],
+      user: buildAdmin(),
     });
   });
 

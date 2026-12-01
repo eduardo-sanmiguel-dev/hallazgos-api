@@ -505,4 +505,55 @@ describe('Integración: dashboard', () => {
       await get(`${path}?${filters()}`, token);
     });
   });
+
+  // Al final: agrega hallazgos que cambiarían los conteos de las demás pruebas.
+  it('ranking de responsables: cuenta solo hallazgos de la planta seleccionada', async () => {
+    const { dataSource, base } = e2e;
+    const { tepotzotlan, manizales } = base.plants;
+    const users = dataSource.getRepository(User);
+    const bothPlants = (name: string, email: string) =>
+      users.save(
+        users.create({
+          name,
+          email,
+          password: TEST_PASSWORD,
+          role: 'Supervisor',
+          manufacturingPlants: [tepotzotlan, manizales],
+        }),
+      );
+    const shared = await bothPlants(
+      'Responsable Compartido',
+      'compartido@hallazgos.test',
+    );
+    const onlyOther = await bothPlants(
+      'Responsable Solo Manizales',
+      'solo.manizales@hallazgos.test',
+    );
+    const inManizales = {
+      manufacturingPlant: manizales,
+      zone: base.zoneColombia,
+      process: base.processColombia,
+      supervisors: [],
+    };
+    await saveEvidence(dataSource, base, { responsibles: [shared] });
+    for (let i = 0; i < 3; i++)
+      await saveEvidence(dataSource, base, {
+        ...inManizales,
+        responsibles: [shared],
+      });
+    await saveEvidence(dataSource, base, {
+      ...inManizales,
+      responsibles: [onlyOther],
+    });
+
+    const { body } = await get(
+      `ranking-of-responsibles?manufacturingPlantId=${tepotzotlan.id}`,
+      e2e.tokens.admin,
+    );
+    const row = body.find(({ user_id }) => user_id === shared.id);
+    // Antes: 4 (sumaba Manizales) y listaba a quien solo tenía de Manizales.
+    expect(Number(row.total_asignadas)).toBe(1);
+    expect(Number(row.total_mes_actual)).toBe(1);
+    expect(body.map(({ user_id }) => user_id)).not.toContain(onlyOther.id);
+  });
 });

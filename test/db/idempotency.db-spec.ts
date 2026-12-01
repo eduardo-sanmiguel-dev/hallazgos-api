@@ -8,6 +8,7 @@ import { request as httpRequest } from 'http';
 import type { AddressInfo } from 'net';
 import { readdirSync, statSync, unlinkSync } from 'fs';
 import { join } from 'path';
+import sharp from 'sharp';
 
 import { Comment } from '../../src/evidences/entities/comments.entity.js';
 import { Evidence } from '../../src/evidences/entities/evidence.entity.js';
@@ -15,11 +16,9 @@ import { IdempotencyKey } from '../../src/idempotency/entities/idempotency-key.e
 import { UI_ORIGIN, API, createE2eApp, type E2eApp } from './e2e-app.js';
 import { saveEvidence, STATUSES } from './fixtures.js';
 
-// JPG de ~1.5 MB: firma JPEG y relleno (el API valida la firma y el tamaño).
-const BIG_JPG = Buffer.concat([
-  Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
-  Buffer.alloc(1_500_000, 7),
-]);
+// JPG de ~1.5 MB: una imagen real chica y relleno al final, que los
+// decodificadores ignoran (el API valida firma, dimensiones y tamaño).
+let BIG_JPG: Buffer;
 const IMAGES_DIR = join(
   __dirname,
   '..',
@@ -48,6 +47,14 @@ describe('E2E: idempotencia de envíos', () => {
 
   beforeAll(async () => {
     e2e = await createE2eApp();
+    BIG_JPG = Buffer.concat([
+      await sharp({
+        create: { width: 16, height: 16, channels: 3, background: '#888' },
+      })
+        .jpeg()
+        .toBuffer(),
+      Buffer.alloc(1_500_000, 7),
+    ]);
   });
 
   afterAll(async () => {

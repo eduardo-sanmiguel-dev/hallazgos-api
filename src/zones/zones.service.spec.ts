@@ -1,7 +1,12 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { FindOperator } from 'typeorm';
 
 import {
+  buildManufacturingPlant,
   buildUser,
   createServiceTestingModule,
   mockProvider,
@@ -18,7 +23,14 @@ describe('ZonesService', () => {
   let zones: RepositoryMock<Zone>;
   let plants: jest.Mocked<ManufacturingPlantsService>;
   let areas: jest.Mocked<AreasService>;
-  const user = buildUser({ id: 10 });
+  // Administra Tepotzotlán (1) y Manizales (2); la planta 3 es ajena.
+  const user = buildUser({
+    id: 10,
+    manufacturingPlants: [
+      buildManufacturingPlant({ id: 1 }),
+      buildManufacturingPlant({ id: 2 }),
+    ],
+  });
   const as = <R>(fn: () => R): Promise<Awaited<R>> =>
     runAsUser(user, fn as () => Promise<Awaited<R>>);
 
@@ -45,7 +57,9 @@ describe('ZonesService', () => {
     areas = testing.get(AreasService);
 
     plants.findOne.mockImplementation(async (id) => ({ id }) as never);
-    areas.findOne.mockImplementation(async (id) => ({ id }) as never);
+    areas.findOne.mockImplementation(
+      async (id) => ({ id, manufacturingPlant: { id: 1 } }) as never,
+    );
     zones.findOne.mockResolvedValue(stored());
     zones.save.mockImplementation(async (z) => ({ id: 7, ...z }) as never);
     zones.preload.mockImplementation(async (z) => z as never);
@@ -61,7 +75,7 @@ describe('ZonesService', () => {
         expect.objectContaining({
           name: 'Pasillo',
           manufacturingPlant: { id: 1 },
-          area: { id: 4 },
+          area: { id: 4, manufacturingPlant: { id: 1 } },
           createdBy: { id: 10 },
         }),
       );
@@ -304,6 +318,58 @@ describe('ZonesService', () => {
       await expect(as(() => service.update(7, { name: 'X' }))).rejects.toBe(
         error,
       );
+    });
+  });
+
+  describe('solo en las plantas del usuario', () => {
+    it('crear en una planta ajena responde 404 sin guardar', async () => {
+      await expect(
+        as(() => service.create({ name: 'X', manufacturingPlantId: 3 })),
+      ).rejects.toThrow(new NotFoundException('Planta no encontrada'));
+      expect(zones.save).not.toHaveBeenCalled();
+    });
+
+    it('editar o desactivar una zona de otra planta responde 404', async () => {
+      zones.findOne.mockResolvedValue({
+        ...stored(),
+        manufacturingPlant: { id: 3 },
+      } as Zone);
+
+      for (const call of [
+        () => service.update(7, { name: 'X' }),
+        () => service.remove(7),
+      ]) {
+        await expect(as(call)).rejects.toThrow(
+          new NotFoundException('Zona #7 no encontrada'),
+        );
+      }
+      expect(zones.save).not.toHaveBeenCalled();
+    });
+
+    it('mover una zona propia a una planta ajena responde 404', async () => {
+      await expect(
+        as(() => service.update(7, { manufacturingPlantId: 3 })),
+      ).rejects.toThrow(new NotFoundException('Planta no encontrada'));
+      expect(zones.save).not.toHaveBeenCalled();
+    });
+
+    it('el área debe ser de la planta de la zona', async () => {
+      areas.findOne.mockResolvedValue({
+        id: 5,
+        manufacturingPlant: { id: 2 },
+      } as never);
+
+      for (const call of [
+        () => service.create({ name: 'X', manufacturingPlantId: 1, areaId: 5 }),
+        () => service.update(7, { areaId: 5 }),
+      ]) {
+        await expect(as(call)).rejects.toThrow(
+          new BadRequestException(
+            'El área no pertenece a la planta de la zona.',
+          ),
+        );
+      }
+      expect(zones.save).not.toHaveBeenCalled();
     });
   });
 

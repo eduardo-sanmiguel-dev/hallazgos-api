@@ -38,6 +38,8 @@ import { ROLE_SUPERVISOR } from '../shared/constants/index.js';
 import { ManufacturingPlantsService } from '../manufacturing-plants/manufacturing-plants.service.js';
 import { ZonesService } from '../zones/zones.service.js';
 import { ProcessesService } from '../processes/processes.service.js';
+import { assertManagesAllPlants } from './user-plant-scope.js';
+import { hasEppAccess } from '../epps/epp-access.js';
 import { ManufacturingPlant } from '../manufacturing-plants/entities/manufacturing-plant.entity.js';
 import { DEFAULT_PAGE_LIMIT } from '../shared/dto/pagination.decorators.js';
 
@@ -78,6 +80,9 @@ export type CurrentUser = Omit<User, 'hashPassword'> & {
   // Si puede usar Gemba Walk: antes el UI lo pedía aparte en cada carga
   // (GET /gemba-walk/walks/access, que se conserva).
   isGembaWalkObserver: boolean;
+  // Si puede usar EPP e inspección de extintores (ver hasEppAccess): antes el
+  // UI tenía su propia lista de correos.
+  eppAccess: boolean;
 };
 
 @Injectable()
@@ -145,6 +150,20 @@ export class UsersService {
     ) {
       throw new NotFoundException(`Usuario #${id} no encontrado`);
     }
+    return user;
+  }
+
+  /**
+   * Usuario que el administrador en sesión puede modificar o dar de baja:
+   * visible (comparte una planta) y con todas sus plantas dentro de las
+   * del administrador (ver assertManagesAllPlants).
+   */
+  async findOneForWrite(id: number): Promise<User> {
+    const user = await this.findOneForRequest(id);
+    assertManagesAllPlants(
+      user.manufacturingPlants,
+      this.requestContext.manufacturingPlantIds,
+    );
     return user;
   }
 
@@ -580,6 +599,7 @@ export class UsersService {
       ...user,
       evidencePermissions: evidencePermissionsFor(user),
       isGembaWalkObserver: isObserver,
+      eppAccess: hasEppAccess(user),
     };
   }
 

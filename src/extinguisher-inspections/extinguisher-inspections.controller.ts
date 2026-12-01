@@ -10,7 +10,9 @@ import {
   Delete,
   Query,
   Res,
+  UseGuards,
 } from '@nestjs/common';
+import { EppAccessGuard } from '../shared/guards/epp-access.guard.js';
 
 import XlsxPopulate from 'xlsx-populate';
 import type { Response } from 'express';
@@ -45,6 +47,7 @@ export class ExtinguisherInspectionsController {
   ) {}
 
   @Post()
+  @UseGuards(EppAccessGuard)
   create(
     @Body() createExtinguisherInspectionDto: CreateExtinguisherInspectionDto,
   ) {
@@ -430,6 +433,7 @@ export class ExtinguisherInspectionsController {
   }
 
   @Patch(':id')
+  @UseGuards(EppAccessGuard)
   update(
     @Param('id') id: string,
     @Body() updateExtinguisherInspectionDto: UpdateExtinguisherInspectionDto,
@@ -441,6 +445,7 @@ export class ExtinguisherInspectionsController {
   }
 
   @Delete(':id')
+  @UseGuards(EppAccessGuard)
   remove(@Param('id') id: string) {
     return this.extinguisherInspectionsService.remove(+id);
   }

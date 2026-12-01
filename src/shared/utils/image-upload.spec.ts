@@ -3,11 +3,13 @@ import { existsSync } from 'fs';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import sharp from 'sharp';
 
 import {
   ImageFileValidationPipe,
   imageUploadOptions,
   isAllowedImageContent,
+  MAX_IMAGE_PIXELS,
 } from './image-upload.js';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
@@ -89,10 +91,35 @@ describe('image-upload', () => {
       return { path } as Express.Multer.File;
     };
 
+    const png = (width: number, height: number) =>
+      sharp({ create: { width, height, channels: 3, background: '#fff' } })
+        .png()
+        .toBuffer();
+
     it('deja pasar una imagen válida', async () => {
-      const file = await saved(PNG);
+      const file = await saved(await png(4, 4));
       await expect(pipe.transform(file)).resolves.toBe(file);
       expect(existsSync(file.path)).toBe(true);
+    });
+
+    it('borra y responde 400 si la imagen tiene más de 40 megapíxeles, aunque pese poco', async () => {
+      // 8000 × 5001 = 40 000 008 px: un solo color, ~120 KB.
+      const bytes = await png(8000, 5001);
+      expect(8000 * 5001).toBeGreaterThan(MAX_IMAGE_PIXELS);
+      const file = await saved(bytes);
+
+      await expect(pipe.transform(file)).rejects.toThrow(
+        'demasiados píxeles (máximo 40 megapíxeles)',
+      );
+      expect(existsSync(file.path)).toBe(false);
+    });
+
+    it('borra y responde 400 si tiene la firma pero no se puede leer como imagen', async () => {
+      const file = await saved(PNG);
+      await expect(pipe.transform(file)).rejects.toThrow(
+        'Solo se permiten imágenes JPG, PNG o WEBP',
+      );
+      expect(existsSync(file.path)).toBe(false);
     });
 
     it('borra el archivo y responde 400 si no es imagen', async () => {

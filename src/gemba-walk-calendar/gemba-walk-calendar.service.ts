@@ -261,8 +261,19 @@ export class GembaWalkCalendarService {
       throw new BadRequestException('Hay eventos repetidos en la petición');
     }
 
+    // Solo eventos de las plantas del usuario: uno de otra planta responde
+    // 404 como si no existiera (antes se podía mover a una zona propia y
+    // desaparecía del calendario de su planta).
     const currents = await this.gembaWalkCalendarRepository.find({
-      where: { id: In(ids), isActive: true },
+      where: {
+        id: In(ids),
+        isActive: true,
+        gembaWalkZone: {
+          manufacturingPlant: {
+            id: In(this.requestContext.manufacturingPlantIds),
+          },
+        },
+      },
       relations: ['gembaWalkZone'],
     });
 

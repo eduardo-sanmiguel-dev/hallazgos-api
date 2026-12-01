@@ -25,6 +25,13 @@ import { createValidationPipe } from '../../src/shared/errors/validation-errors.
 import { ApiExceptionFilter } from '../../src/shared/filters/api-exception.filter.js';
 import { originOf } from '../../src/shared/middlewares/origin.middleware.js';
 import { seedBaseData, TEST_PASSWORD } from './fixtures.js';
+import { EPP_USER_EMAILS } from '../../src/epps/epp-access.js';
+import { ManufacturingPlant } from '../../src/manufacturing-plants/entities/manufacturing-plant.entity.js';
+import {
+  ROLE_ADMINISTRADOR,
+  ROLE_GENERAL,
+} from '../../src/shared/constants/index.js';
+import { User } from '../../src/users/entities/user.entity.js';
 import { recreateTestSchema, createTestDataSource } from './test-database.js';
 
 export const API = '/api/v1';
@@ -119,6 +126,46 @@ export const createE2eApp = async (
     generalColombia: await login(base.users.generalColombia.email),
   };
 
+  /**
+   * Sesión de un usuario creado a la medida (rol, correo y plantas), para
+   * pruebas que necesitan un permiso que no tienen los usuarios base: un
+   * administrador de una sola planta o el correo de EPP. Se crea una vez
+   * por correo.
+   */
+  const sessions = new Map<string, Promise<string>>();
+  const sessionAs = (
+    email: string,
+    role: string,
+    plants: ManufacturingPlant[],
+  ) => {
+    if (!sessions.has(email))
+      sessions.set(
+        email,
+        (async () => {
+          await dataSource.getRepository(User).save(
+            dataSource.getRepository(User).create({
+              name: email,
+              email,
+              password: TEST_PASSWORD,
+              role,
+              manufacturingPlants: plants,
+            }),
+          );
+          return login(email);
+        })(),
+      );
+    return sessions.get(email);
+  };
+  const { tepotzotlan, manizales } = base.plants;
+  const sessionsFor = {
+    /** Correo de EPP (rol General) en Tepotzotlán. */
+    eppUser: () => sessionAs(EPP_USER_EMAILS[0], ROLE_GENERAL, [tepotzotlan]),
+    adminTepotzotlan: () =>
+      sessionAs('admin.tepo@hallazgos.test', ROLE_ADMINISTRADOR, [tepotzotlan]),
+    adminColombia: () =>
+      sessionAs('admin.co@hallazgos.test', ROLE_ADMINISTRADOR, [manizales]),
+  };
+
   return {
     app,
     server,
@@ -128,6 +175,7 @@ export const createE2eApp = async (
     call,
     login,
     tokens,
+    sessionsFor,
     close: () => app.close(),
   };
 };

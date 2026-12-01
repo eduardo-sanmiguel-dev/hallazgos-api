@@ -33,9 +33,10 @@ describe('API (e2e)', () => {
     findGlobalSummary: jest.fn().mockResolvedValue({ ok: true }),
   };
   // Usuario en sesión (lo pondría el middleware JWT): solo la planta 1.
+  // Administrador: crear y editar equipos es solo de administradores.
   const sessionUser = {
     id: 7,
-    role: 'General',
+    role: 'Administrador',
     manufacturingPlants: [{ id: 1, name: 'Tepotzotlán' }],
   } as unknown as User;
   const eppsService = {

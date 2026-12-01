@@ -2,9 +2,12 @@ import { NotFoundException } from '@nestjs/common';
 import { FindOperator } from 'typeorm';
 
 import {
+  buildManufacturingPlant,
+  buildUser,
   createServiceTestingModule,
   mockProvider,
   type RepositoryMock,
+  runAsUser,
 } from '../../test/utils/index.js';
 import { ManufacturingPlantsService } from '../manufacturing-plants/manufacturing-plants.service.js';
 import { Processes } from './entities/processes.entity.js';
@@ -14,6 +17,15 @@ describe('ProcessesService', () => {
   let service: ProcessesService;
   let processes: RepositoryMock<Processes>;
   let plants: jest.Mocked<ManufacturingPlantsService>;
+  // Administra las plantas 1 y 2; la 3 es ajena.
+  const user = buildUser({
+    manufacturingPlants: [
+      buildManufacturingPlant({ id: 1 }),
+      buildManufacturingPlant({ id: 2 }),
+    ],
+  });
+  const as = <R>(fn: () => R): Promise<Awaited<R>> =>
+    runAsUser(user, fn as () => Promise<Awaited<R>>);
 
   const stored = () =>
     ({
@@ -37,7 +49,9 @@ describe('ProcessesService', () => {
   });
 
   it('create guarda el proceso con su planta validada', async () => {
-    await service.create({ name: 'Calidad', manufacturingPlantId: 1 });
+    await as(() =>
+      service.create({ name: 'Calidad', manufacturingPlantId: 1 }),
+    );
 
     expect(plants.findOne).toHaveBeenCalledWith(1);
     expect(processes.save).toHaveBeenCalledWith(
@@ -164,7 +178,7 @@ describe('ProcessesService', () => {
 
   describe('update', () => {
     it('sin planta conserva la actual (antes tomaba cualquier planta)', async () => {
-      await service.update(3, { name: 'Producción 2' });
+      await as(() => service.update(3, { name: 'Producción 2' }));
 
       expect(plants.findOne).not.toHaveBeenCalled();
       expect(processes.save).toHaveBeenCalledWith(
@@ -177,14 +191,48 @@ describe('ProcessesService', () => {
     });
 
     it('con planta la valida', async () => {
-      await service.update(3, { manufacturingPlantId: 2 });
+      await as(() => service.update(3, { manufacturingPlantId: 2 }));
 
       expect(plants.findOne).toHaveBeenCalledWith(2);
     });
   });
 
+  describe('solo en las plantas del usuario', () => {
+    it('crear en una planta ajena responde 404 sin guardar', async () => {
+      await expect(
+        as(() => service.create({ name: 'X', manufacturingPlantId: 3 })),
+      ).rejects.toThrow(new NotFoundException('Planta no encontrada'));
+      expect(processes.save).not.toHaveBeenCalled();
+    });
+
+    it('editar o desactivar un proceso de otra planta responde 404', async () => {
+      processes.findOne.mockResolvedValue({
+        ...stored(),
+        manufacturingPlant: { id: 3 },
+      } as Processes);
+
+      for (const call of [
+        () => service.update(3, { name: 'X' }),
+        () => service.remove(3),
+      ]) {
+        await expect(as(call)).rejects.toThrow(
+          new NotFoundException('Proceso #3 no encontrado'),
+        );
+      }
+      expect(processes.save).not.toHaveBeenCalled();
+      expect(processes.update).not.toHaveBeenCalled();
+    });
+
+    it('mover un proceso propio a una planta ajena responde 404', async () => {
+      await expect(
+        as(() => service.update(3, { manufacturingPlantId: 3 })),
+      ).rejects.toThrow(new NotFoundException('Planta no encontrada'));
+      expect(processes.save).not.toHaveBeenCalled();
+    });
+  });
+
   it('remove desactiva y devuelve el proceso', async () => {
-    await service.remove(3);
+    await as(() => service.remove(3));
 
     expect(processes.update).toHaveBeenCalledWith(3, { isActive: false });
   });

@@ -975,15 +975,21 @@ export class EvidencesService {
     const withSingle = <T>(values: T[], single?: T) =>
       Array.from(new Set(single ? [...values, single] : values));
 
+    // Los nombres solo se resuelven dentro de las plantas del usuario: un
+    // id de otra planta queda como "ID n" (antes se podían leer los nombres
+    // de usuarios, lugares, zonas y procesos de cualquier planta).
+    const ownPlantIds = this.requestContext.manufacturingPlantIds;
+    const inOwnPlant = { manufacturingPlant: { id: In(ownPlantIds) } };
     const namesByIds = async (
       entity: EntityTarget<{ id: number; name: string }>,
       entityIds: number[],
+      scope: object = {},
     ) => {
       if (!entityIds.length) return [];
 
       const rows = await this.evidenceRepository.manager
         .getRepository(entity)
-        .findBy({ id: In(entityIds) });
+        .findBy({ ...scope, id: In(entityIds) });
       const namesById = new Map(rows.map((row) => [Number(row.id), row.name]));
 
       return entityIds.map(
@@ -991,11 +997,11 @@ export class EvidencesService {
       );
     };
 
+    // La planta, de las del usuario en sesión (o "ID n" si es ajena).
     const plantName = manufacturingPlantId
-      ? // namesByIds siempre responde un nombre por id (o "ID n").
-        (
-          await namesByIds(ManufacturingPlant, [Number(manufacturingPlantId)])
-        )[0]
+      ? (this.requestContext.user.manufacturingPlants.find(
+          ({ id: plantId }) => plantId === Number(manufacturingPlantId),
+        )?.name ?? `ID ${manufacturingPlantId}`)
       : null;
 
     const rows: Array<{ field: string; values: string[] }> = [
@@ -1031,6 +1037,7 @@ export class EvidencesService {
         values: await namesByIds(
           Area,
           withSingle(this.parseAreaIds(areaIds), area && Number(area)),
+          inOwnPlant,
         ),
       },
       {
@@ -1038,6 +1045,7 @@ export class EvidencesService {
         values: await namesByIds(
           Zone,
           withSingle(this.parseZoneIds(zoneIds), zone && Number(zone)),
+          inOwnPlant,
         ),
       },
       {
@@ -1048,6 +1056,7 @@ export class EvidencesService {
             this.parseResponsibleIds(responsibleIds),
             responsible && Number(responsible),
           ),
+          { manufacturingPlants: { id: In(ownPlantIds) } },
         ),
       },
       {
@@ -1068,7 +1077,7 @@ export class EvidencesService {
     if (processFilterIds.length) {
       rows.push({
         field: 'Proceso',
-        values: await namesByIds(Processes, processFilterIds),
+        values: await namesByIds(Processes, processFilterIds, inOwnPlant),
       });
     }
 

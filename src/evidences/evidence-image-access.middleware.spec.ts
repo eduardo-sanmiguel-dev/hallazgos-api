@@ -29,7 +29,7 @@ describe('EvidenceImageAccessMiddleware', () => {
       'image',
     );
     jest.spyOn(process, 'cwd').mockReturnValue(temp);
-    jwt = { verify: jest.fn().mockReturnValue({ userId: 1 }) };
+    jwt = { verify: jest.fn().mockReturnValue({ userId: 1, tv: 0 }) };
     users = {
       findSessionUser: jest
         .fn()

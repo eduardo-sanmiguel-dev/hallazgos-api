@@ -5,6 +5,7 @@ import { join } from 'path';
 import sharp, { type Sharp } from 'sharp';
 
 import { traced } from '../shared/tracing/traced.js';
+import { MAX_IMAGE_PIXELS } from '../shared/utils/image-upload.js';
 
 /**
  * Variantes AVIF y WebP de las fotos de evidencias e ICS.
@@ -158,7 +159,12 @@ export class ImageVariantCache {
       try {
         await mkdir(imageVariantsDir(), { recursive: true });
         // rotate(): aplica la orientación EXIF, que la variante no conserva.
-        await encode(sharp(source).rotate(), format).toFile(temporary);
+        // limitInputPixels: una imagen guardada antes del límite de subida
+        // con demasiados píxeles falla aquí en vez de agotar la memoria.
+        await encode(
+          sharp(source, { limitInputPixels: MAX_IMAGE_PIXELS }).rotate(),
+          format,
+        ).toFile(temporary);
         await rename(temporary, target);
         return target;
       } catch (error) {

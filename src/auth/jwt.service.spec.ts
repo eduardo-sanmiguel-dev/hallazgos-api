@@ -29,15 +29,66 @@ describe('JwtService', () => {
       expect(service.verify(service.create(42)).tv).toBe(0);
     });
 
-    // Comportamiento temporal: ver el TODO(2026-11-20) en JwtService.verify.
-    // Cuando se quite, este test debe cambiar a "rechaza tokens sin purpose".
-    it('[temporal hasta 2026-11-20] acepta como sesión los tokens emitidos antes de existir `purpose`', () => {
+    it('rechaza los tokens anteriores al 2026-10-19 (sin `purpose` ni versión, vigentes por décadas)', () => {
+      // Así se firmaban: expiresIn recibía un timestamp absoluto.
       const legacy = jwt.sign({ userId: 5 }, secret, {
+        algorithm: 'HS256',
+        expiresIn: now() + expireTime,
+      });
+
+      expect(() => service.verify(legacy)).toThrow('El token no es de sesión');
+    });
+
+    it('rechaza un token sin `purpose` aunque venza pronto', () => {
+      const token = jwt.sign({ userId: 5, tv: 0 }, secret, {
         algorithm: 'HS256',
         expiresIn: 60,
       });
 
-      expect(service.verify(legacy).userId).toBe(5);
+      expect(() => service.verify(token)).toThrow('El token no es de sesión');
+    });
+
+    it.each([undefined, null, -1, 1.5, '0'])(
+      'rechaza un token de sesión sin versión válida: %s',
+      (tv) => {
+        const token = jwt.sign({ userId: 5, purpose: 'session', tv }, secret, {
+          algorithm: 'HS256',
+          expiresIn: 60,
+        });
+
+        expect(() => service.verify(token)).toThrow(
+          'El token no trae versión de sesión',
+        );
+      },
+    );
+
+    it('rechaza un token de sesión bien firmado que dura más de 30 días', () => {
+      const token = jwt.sign({ userId: 5, purpose: 'session', tv: 0 }, secret, {
+        algorithm: 'HS256',
+        expiresIn: expireTime + 1,
+      });
+
+      expect(() => service.verify(token)).toThrow(
+        'El token dura más que una sesión',
+      );
+    });
+
+    it.each([
+      ['que no vence', { algorithm: 'HS256' as const }],
+      [
+        'sin fecha de emisión',
+        { algorithm: 'HS256' as const, expiresIn: 60, noTimestamp: true },
+      ],
+    ])('rechaza un token de sesión %s', (_case, options) => {
+      const token = jwt.sign(
+        { userId: 5, purpose: 'session', tv: 0 },
+        secret,
+        options,
+      );
+
+      expect(() => service.verify(token)).toThrow(
+        'El token dura más que una sesión',
+      );
     });
 
     it('no se acepta un token de recuperación como sesión', () => {
@@ -89,9 +140,13 @@ describe('JwtService', () => {
       expect(isCurrentSession({ tv: 3 }, { tokenVersion: 2 })).toBe(false);
     });
 
-    it('los tokens sin versión (anteriores al cambio) cuentan como versión 0', () => {
-      expect(isCurrentSession({}, { tokenVersion: 0 })).toBe(true);
+    it('un token sin versión nunca es vigente', () => {
+      expect(isCurrentSession({}, { tokenVersion: 0 })).toBe(false);
       expect(isCurrentSession({}, { tokenVersion: 1 })).toBe(false);
+    });
+
+    it('un usuario sin tokenVersion cuenta como versión 0', () => {
+      expect(isCurrentSession({ tv: 0 }, {})).toBe(true);
     });
   });
 

@@ -2,12 +2,23 @@ import { NotFoundException } from '@nestjs/common';
 import { FindOperator } from 'typeorm';
 
 import {
+  buildAdmin,
   buildManufacturingPlant,
   createServiceTestingModule,
   type RepositoryMock,
+  runAsUser,
 } from '../../test/utils/index.js';
 import { ManufacturingPlant } from './entities/manufacturing-plant.entity.js';
 import { ManufacturingPlantsService } from './manufacturing-plants.service.js';
+import { User } from '../users/entities/user.entity.js';
+
+// Administrador asignado a la planta 1; la 2 es ajena.
+const admin = buildAdmin({
+  id: 10,
+  manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
+});
+const asAdmin = <R>(fn: () => R): Promise<Awaited<R>> =>
+  runAsUser(admin, fn as () => Promise<Awaited<R>>);
 
 describe('ManufacturingPlantsService.findIdsByNamesOrFail', () => {
   let service: ManufacturingPlantsService;
@@ -60,13 +71,32 @@ describe('ManufacturingPlantsService', () => {
     plants = testing.repository(ManufacturingPlant);
   });
 
-  it('create guarda la planta', async () => {
+  it('create guarda la planta y asigna a quien la crea, en una transacción', async () => {
     const dto = { name: 'Nueva', link: 'https://x.test', lat: 19, lng: -99 };
+    const relation = { of: jest.fn(), add: jest.fn() };
+    relation.of.mockReturnValue(relation);
+    const queryBuilder = { relation: jest.fn().mockReturnValue(relation) };
+    const manager = {
+      create: jest.fn((_entity, values) => ({ ...values })),
+      save: jest.fn(async (row) => ({ id: 9, ...row })),
+      createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+    };
+    Object.assign(plants, {
+      manager: { transaction: jest.fn(async (work) => work(manager)) },
+    });
 
-    await service.create(dto);
+    await expect(asAdmin(() => service.create(dto))).resolves.toEqual({
+      id: 9,
+      ...dto,
+    });
 
-    expect(plants.create).toHaveBeenCalledWith(dto);
-    expect(plants.save).toHaveBeenCalledWith(dto);
+    expect(manager.create).toHaveBeenCalledWith(ManufacturingPlant, dto);
+    expect(queryBuilder.relation).toHaveBeenCalledWith(
+      User,
+      'manufacturingPlants',
+    );
+    expect(relation.of).toHaveBeenCalledWith(10);
+    expect(relation.add).toHaveBeenCalledWith(9);
   });
 
   describe('findAll', () => {
@@ -142,7 +172,7 @@ describe('ManufacturingPlantsService', () => {
     plants.findOne.mockResolvedValue(buildManufacturingPlant({ id: 1 }));
     plants.preload.mockImplementation(async (row) => row as never);
 
-    await service.update(1, { name: 'Renombrada' });
+    await asAdmin(() => service.update(1, { name: 'Renombrada' }));
 
     expect(plants.save).toHaveBeenCalledWith({ id: 1, name: 'Renombrada' });
   });
@@ -154,10 +184,25 @@ describe('ManufacturingPlantsService', () => {
         buildManufacturingPlant({ id: 1, isActive: false }),
       );
 
-    await expect(service.remove(1)).resolves.toMatchObject({
+    await expect(asAdmin(() => service.remove(1))).resolves.toMatchObject({
       isActive: false,
     });
     expect(plants.update).toHaveBeenCalledWith(1, { isActive: false });
+  });
+
+  it('editar o desactivar una planta a la que no está asignado responde 404', async () => {
+    plants.findOne.mockResolvedValue(buildManufacturingPlant({ id: 2 }));
+
+    for (const call of [
+      () => service.update(2, { name: 'X' }),
+      () => service.remove(2),
+    ]) {
+      await expect(asAdmin(call)).rejects.toThrow(
+        new NotFoundException('Planta #2 no encontrada'),
+      );
+    }
+    expect(plants.save).not.toHaveBeenCalled();
+    expect(plants.update).not.toHaveBeenCalled();
   });
 
   it('getColombianPlantsIds devuelve los ids de plantas activas de Colombia', async () => {

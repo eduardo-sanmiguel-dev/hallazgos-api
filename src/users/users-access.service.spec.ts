@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { CacheService } from '../shared/cache/cache.service.js';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { FindOperator } from 'typeorm';
 import {
   buildAdmin,
@@ -17,6 +17,7 @@ import { User } from './entities/user.entity.js';
 import { ManufacturingPlantsService } from '../manufacturing-plants/manufacturing-plants.service.js';
 import { ZonesService } from '../zones/zones.service.js';
 import { ProcessesService } from '../processes/processes.service.js';
+import { OUTSIDE_PLANTS_MESSAGE } from './user-plant-scope.js';
 
 describe('UsersService: aislamiento por planta en HTTP', () => {
   const plant = buildManufacturingPlant({ id: 1, name: 'México' });
@@ -57,6 +58,47 @@ describe('UsersService: aislamiento por planta en HTTP', () => {
       runAsUser(admin, async () => service.findOneForRequest(7)),
     ).rejects.toThrow(NotFoundException);
   });
+  describe('modificar o dar de baja (findOneForWrite)', () => {
+    it('permite a un usuario con todas sus plantas dentro de las del administrador', async () => {
+      const target = buildUser({ manufacturingPlants: [plant] });
+      users.findOne.mockResolvedValue(target);
+
+      await expect(
+        runAsUser(admin, async () => service.findOneForWrite(target.id)),
+      ).resolves.toBe(target);
+    });
+
+    it('rechaza con 403 a un usuario que también pertenece a otra planta, aunque comparta una', async () => {
+      users.findOne.mockResolvedValue(
+        buildAdmin({ manufacturingPlants: [plant, other] }),
+      );
+
+      await expect(
+        runAsUser(admin, async () => service.findOneForWrite(7)),
+      ).rejects.toThrow(new ForbiddenException(OUTSIDE_PLANTS_MESSAGE));
+    });
+
+    it('un usuario de una planta ajena sigue respondiendo 404', async () => {
+      users.findOne.mockResolvedValue(
+        buildUser({ manufacturingPlants: [other] }),
+      );
+
+      await expect(
+        runAsUser(admin, async () => service.findOneForWrite(7)),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('el administrador de ambas plantas sí puede', async () => {
+      const target = buildUser({ manufacturingPlants: [plant, other] });
+      users.findOne.mockResolvedValue(target);
+      const fullAdmin = buildAdmin({ manufacturingPlants: [plant, other] });
+
+      await expect(
+        runAsUser(fullAdmin, async () => service.findOneForWrite(target.id)),
+      ).resolves.toBe(target);
+    });
+  });
+
   it('no permite asignar plantas ajenas', async () => {
     await expect(
       runAsUser(admin, async () =>

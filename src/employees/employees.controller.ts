@@ -7,7 +7,9 @@ import {
   Param,
   Delete,
   Query,
+  UseGuards,
 } from '@nestjs/common';
+import { AdminGuard } from '../shared/guards/admin.guard.js';
 
 import { EmployeesService } from './employees.service.js';
 import {
@@ -22,11 +24,13 @@ export class EmployeesController {
   constructor(private readonly employeesService: EmployeesService) {}
 
   @Post()
+  @UseGuards(AdminGuard)
   create(@Body() createEmployeeDto: CreateEmployeeDto) {
     return this.employeesService.create(createEmployeeDto);
   }
 
   @Post('seed')
+  @UseGuards(AdminGuard)
   seed() {
     return this.employeesService.seed();
   }
@@ -58,6 +62,7 @@ export class EmployeesController {
   }
 
   @Patch(':id')
+  @UseGuards(AdminGuard)
   update(
     @Param('id') id: string,
     @Body() updateEmployeeDto: UpdateEmployeeDto,
@@ -66,6 +71,7 @@ export class EmployeesController {
   }
 
   @Delete(':id')
+  @UseGuards(AdminGuard)
   remove(@Param('id') id: string) {
     return this.employeesService.remove(+id);
   }

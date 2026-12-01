@@ -21,15 +21,14 @@ type TokenPurpose = (typeof TOKEN_PURPOSE)[keyof typeof TOKEN_PURPOSE];
 
 export interface JwtPayload {
   userId: number;
-  // Los tokens de sesión emitidos antes de agregar `purpose` no lo traen y
-  // se siguen aceptando como sesión (ver verify).
+  // verify exige `session` y decodeResetToken exige `reset`. Un token sin
+  // propósito se rechaza en ambos.
   purpose?: TokenPurpose;
   // Solo en tokens de recuperación: huella de la contraseña vigente al
   // emitirlo (ver passwordFingerprint).
   pwd?: string;
-  // Solo en tokens de sesión: versión de sesión del usuario al emitirlo (ver
-  // isCurrentSession). Los emitidos antes de existir no la traen: cuentan
-  // como versión 0.
+  // Solo en tokens de sesión (verify la exige): versión de sesión del
+  // usuario al emitirlo (ver isCurrentSession).
   tv?: number;
   iat: number;
   exp: number;
@@ -38,13 +37,14 @@ export interface JwtPayload {
 /**
  * El token de sesión sigue vigente para el usuario: su versión es la actual.
  * Al cerrar sesión en todos los dispositivos o cambiar la contraseña la
- * versión del usuario sube y los tokens anteriores dejan de servir.
+ * versión del usuario sube y los tokens anteriores dejan de servir. Un token
+ * sin versión nunca es vigente.
  */
 export function isCurrentSession(
   payload: Pick<JwtPayload, 'tv'>,
   user: { tokenVersion?: number },
 ): boolean {
-  return (payload.tv ?? 0) === (user.tokenVersion ?? 0);
+  return payload.tv === (user.tokenVersion ?? 0);
 }
 
 @Injectable()
@@ -86,20 +86,30 @@ export class JwtService {
     );
   }
 
-  /** Verifica un token de SESIÓN: rechaza los de recuperación. */
+  /**
+   * Verifica un token de SESIÓN. Rechaza:
+   * - los de recuperación y los que no traen `purpose`: los emitidos antes del
+   *   2026-10-19 no lo traen y vencían en décadas (expiresIn recibía un
+   *   timestamp absoluto);
+   * - los que no traen versión de sesión (`tv`), que no se podrían revocar;
+   * - los que no vencen o duran más que una sesión, aunque estén bien
+   *   firmados.
+   */
   verify(token: string): JwtPayload {
     const payload = this.decodeAndVerify(token);
 
-    // TODO(2026-11-20): quitar la aceptación de tokens sin `purpose`. Es
-    // temporal, para no cerrar las sesiones abiertas antes del deploy del
-    // cambio de recuperación de contraseña (30 días = vida de una sesión).
-    // Al quitarla: exigir `payload.purpose === TOKEN_PURPOSE.session` y
-    // ajustar el test "[temporal hasta 2026-11-20] ..." de jwt.service.spec.
-    if (
-      payload.purpose !== undefined &&
-      payload.purpose !== TOKEN_PURPOSE.session
-    ) {
+    if (payload.purpose !== TOKEN_PURPOSE.session) {
       throw new jwt.JsonWebTokenError('El token no es de sesión');
+    }
+    if (!Number.isInteger(payload.tv) || payload.tv < 0) {
+      throw new jwt.JsonWebTokenError('El token no trae versión de sesión');
+    }
+    if (
+      !Number.isInteger(payload.iat) ||
+      !Number.isInteger(payload.exp) ||
+      payload.exp - payload.iat > expireTime
+    ) {
+      throw new jwt.JsonWebTokenError('El token dura más que una sesión');
     }
 
     return payload;

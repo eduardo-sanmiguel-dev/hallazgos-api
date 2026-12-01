@@ -90,6 +90,26 @@ describe('E2E: hallazgos', () => {
       ]);
     });
 
+    it('una foto de más de 40 megapíxeles responde 400, no crea el hallazgo ni deja el archivo', async () => {
+      const before = await e2e.dataSource.getRepository(Evidence).count();
+      const filesBefore = readdirSync(IMAGES_DIR).length;
+      // 8000 × 5001 px de un solo color: pesa ~120 KB (menos de los 2 MB).
+      const huge = await sharp({
+        create: { width: 8000, height: 5001, channels: 3, background: '#fff' },
+      })
+        .png()
+        .toBuffer();
+
+      await e2e
+        .call('post', '/evidences', e2e.tokens.general)
+        .field(fields())
+        .attach('file', huge, 'enorme.png')
+        .expect(400, /demasiados píxeles/);
+
+      expect(await e2e.dataSource.getRepository(Evidence).count()).toBe(before);
+      expect(readdirSync(IMAGES_DIR)).toHaveLength(filesBefore);
+    });
+
     it('sin evidencia en una condición insegura responde 400 sin crear', async () => {
       const before = await e2e.dataSource.getRepository(Evidence).count();
 
@@ -682,6 +702,53 @@ describe('E2E: hallazgos', () => {
           }
         });
       }
+    });
+
+    it('la hoja de filtros no nombra usuarios, lugares ni plantas de otra planta', async () => {
+      const colombia = e2e.base.users.generalColombia;
+      const filtersOf = async (extra: string) => {
+        const res = await e2e
+          .call(
+            'get',
+            `/evidences/download/xlsx?startDate=01/01/2026&endDate=31/12/2026&timeZone=America/Mexico_City&${extra}`,
+            e2e.tokens.general,
+          )
+          .buffer(true)
+          .parse(binaryParser)
+          .expect(200);
+        const workbook = await XlsxPopulate.fromDataAsync(res.body);
+        const rows = workbook
+          .sheet('Filtros')
+          .usedRange()
+          .value() as string[][];
+        return {
+          disposition: res.headers['content-disposition'] as string,
+          byField: Object.fromEntries(
+            rows.map(([field, value]) => [field, value]),
+          ),
+        };
+      };
+
+      const foreign = await filtersOf(
+        `responsibleIds=${colombia.id}&zoneIds=${e2e.base.zoneColombia.id}`,
+      );
+      expect(foreign.byField['Responsables']).toBe(`ID ${colombia.id}`);
+      expect(foreign.byField['Lugar']).toBe(`ID ${e2e.base.zoneColombia.id}`);
+
+      const plant = await filtersOf(
+        `manufacturingPlantId=${e2e.base.plants.manizales.id}`,
+      );
+      expect(plant.byField['Planta']).toBe(
+        `ID ${e2e.base.plants.manizales.id}`,
+      );
+      expect(plant.disposition).not.toContain('Manizales');
+
+      // Control: los de su planta sí se nombran.
+      const own = await filtersOf(
+        `responsibleIds=${e2e.base.users.supervisor.id}&zoneIds=${e2e.base.zone.id}`,
+      );
+      expect(own.byField['Responsables']).toBe(e2e.base.users.supervisor.name);
+      expect(own.byField['Lugar']).toBe(e2e.base.zone.name);
     });
 
     it('el PDF incluye las fotos de los hallazgos (no la de "imagen no encontrada")', async () => {

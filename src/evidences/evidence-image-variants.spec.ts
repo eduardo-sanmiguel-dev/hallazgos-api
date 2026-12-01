@@ -226,6 +226,21 @@ describe('ImageVariantCache', () => {
     expect(served).toEqual(names.map((name) => join(variants, `${name}.webp`)));
   });
 
+  it('no decodifica una imagen guardada con más de 40 megapíxeles: entrega el original', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    // 8000 × 5001 px de un solo color: pesa poco (sin ruido).
+    const source = await savePhoto(
+      'enorme.png',
+      sharp({
+        create: { width: 8000, height: 5001, channels: 3, background: '#fff' },
+      }),
+    );
+
+    expect(await cache.prepare(source, 'enorme.png', 'avif')).toBeNull();
+    expect(await cache.resolve(source, 'enorme.png', 'avif')).toBe(source);
+    expect(warn.mock.calls[0][0]).toMatch(/pixel limit/i);
+  });
+
   it('si no se puede convertir entrega el original, avisa una vez y no reintenta', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     const source = join(originals, 'rota.jpg');

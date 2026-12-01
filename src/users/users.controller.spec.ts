@@ -1,3 +1,5 @@
+import { ForbiddenException } from '@nestjs/common';
+
 import {
   buildAdmin,
   createHttpTestApp,
@@ -6,6 +8,7 @@ import {
 } from '../../test/utils/index.js';
 import { UsersController } from './users.controller.js';
 import { UsersService } from './users.service.js';
+import { OUTSIDE_PLANTS_MESSAGE } from './user-plant-scope.js';
 
 const valid = {
   name: 'Ana',
@@ -38,6 +41,41 @@ describeCrudContract({
     invalid: [['sin plantas', { name: 'Ana' }]],
   },
   remove: true,
+});
+
+describe('UsersController: modificar o dar de baja exige todas las plantas del usuario', () => {
+  let http: Awaited<ReturnType<typeof createHttpTestApp>>;
+  let service: jest.Mocked<UsersService>;
+
+  beforeAll(async () => {
+    http = await createHttpTestApp({
+      controllers: [UsersController],
+      providers: [mockProvider(UsersService)],
+      user: buildAdmin(),
+    });
+    service = http.get(UsersService);
+  });
+
+  afterAll(() => http.close());
+  beforeEach(() => jest.clearAllMocks());
+
+  it.each([
+    ['PATCH', 'update', () => http.http().patch('/users/7').send(valid)],
+    ['DELETE', 'remove', () => http.http().delete('/users/7')],
+  ] as const)(
+    '%s revisa el alcance y no modifica si responde 403',
+    async (_verb, method, call) => {
+      service.findOneForWrite.mockRejectedValue(
+        new ForbiddenException(OUTSIDE_PLANTS_MESSAGE),
+      );
+
+      const res = await call().expect(403);
+
+      expect(res.body.message).toBe(OUTSIDE_PLANTS_MESSAGE);
+      expect(service.findOneForWrite).toHaveBeenCalledWith(7);
+      expect(service[method]).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('UsersController: rutas fijas', () => {

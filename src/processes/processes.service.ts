@@ -7,6 +7,7 @@ import { type FindManyOptions, ILike, In, Repository } from 'typeorm';
 import { findPaginated } from '../shared/utils/index.js';
 
 import { ManufacturingPlantsService } from '../manufacturing-plants/manufacturing-plants.service.js';
+import { RequestContextService } from '../shared/services/request-context.service.js';
 import { Processes } from './entities/processes.entity.js';
 import {
   CreateProcessesDto,
@@ -25,9 +26,14 @@ export class ProcessesService {
     @InjectRepository(Processes)
     private readonly processesRepository: Repository<Processes>,
     private readonly manufacturingPlantsService: ManufacturingPlantsService,
+    private readonly requestContext: RequestContextService,
   ) {}
 
   async create(createProcessesDto: CreateProcessesDto): Promise<Processes> {
+    // Solo en una planta propia (los catálogos se administran por planta).
+    this.requestContext.assertManufacturingPlant(
+      createProcessesDto.manufacturingPlantId,
+    );
     const manufacturingPlant = await this.manufacturingPlantsService.findOne(
       createProcessesDto.manufacturingPlantId,
     );
@@ -117,6 +123,15 @@ export class ProcessesService {
     updateProcessesDto: UpdateProcessesDto,
   ): Promise<Processes> {
     const current = await this.findOne(id);
+    this.requestContext.assertOwnPlantRecord(
+      current.manufacturingPlant.id,
+      `Proceso #${id} no encontrado`,
+    );
+    if (updateProcessesDto.manufacturingPlantId) {
+      this.requestContext.assertManufacturingPlant(
+        updateProcessesDto.manufacturingPlantId,
+      );
+    }
 
     // Sin planta se conserva la actual (antes findOne(undefined) devolvía
     // cualquier planta).
@@ -136,7 +151,11 @@ export class ProcessesService {
   }
 
   async remove(id: number): Promise<Processes> {
-    await this.findOne(id);
+    const current = await this.findOne(id);
+    this.requestContext.assertOwnPlantRecord(
+      current.manufacturingPlant.id,
+      `Proceso #${id} no encontrado`,
+    );
 
     await this.processesRepository.update(id, {
       isActive: false,

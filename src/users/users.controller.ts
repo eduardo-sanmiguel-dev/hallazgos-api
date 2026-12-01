@@ -61,7 +61,7 @@ export class UsersController {
   @Patch(':id')
   @UseGuards(AdminGuard)
   async update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
-    await this.usersService.findOneForRequest(+id);
+    await this.usersService.findOneForWrite(+id);
     this.usersService.assertPlantsForRequest(
       updateUserDto.manufacturingPlantNames,
     );
@@ -71,7 +71,7 @@ export class UsersController {
   @Delete(':id')
   @UseGuards(AdminGuard)
   async remove(@Param('id') id: string) {
-    await this.usersService.findOneForRequest(+id);
+    await this.usersService.findOneForWrite(+id);
     return this.usersService.remove(+id);
   }
 }

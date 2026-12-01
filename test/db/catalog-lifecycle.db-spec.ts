@@ -109,6 +109,12 @@ describe('Tablas administrativas y reactivación con PostgreSQL real', () => {
         .save({ ...common, ...rows[key] });
       ids[key] = row.id;
     }
+    // Una planta solo la reactiva quien está asignado a ella.
+    await db
+      .createQueryBuilder()
+      .relation(User, 'manufacturingPlants')
+      .of(app.base.users.admin)
+      .add(ids['manufacturing-plants']);
   });
   afterAll(async () => {
     await app?.close();
@@ -160,6 +166,108 @@ describe('Tablas administrativas y reactivación con PostgreSQL real', () => {
         .expect(200);
     },
   );
+  it('un administrador de una planta no escribe catálogos de otra', async () => {
+    const { tepotzotlan, manizales } = app.base.plants;
+    const token = await app.sessionsFor.adminTepotzotlan();
+    const db = app.dataSource;
+    const zone = await db
+      .getRepository(Zone)
+      .save({ name: 'Zona CO', manufacturingPlant: manizales });
+    const area = await db
+      .getRepository(Area)
+      .save({ name: 'Área CO', manufacturingPlant: manizales });
+    const process = await db
+      .getRepository(Processes)
+      .save({ name: 'Proceso CO', manufacturingPlant: manizales });
+
+    for (const [path, id, body] of [
+      ['/zones', zone.id, { name: 'Invasión' }],
+      ['/areas', area.id, { name: 'Invasión' }],
+      ['/processes', process.id, { name: 'Invasión' }],
+      ['/manufacturing-plants', manizales.id, { name: 'Invasión' }],
+    ] as const) {
+      await app.call('patch', `${path}/${id}`, token).send(body).expect(404);
+      await app.call('delete', `${path}/${id}`, token).expect(404);
+    }
+    for (const path of ['/zones', '/areas', '/processes']) {
+      await app
+        .call('post', path, token)
+        .send({ name: 'Nueva CO', manufacturingPlantId: manizales.id })
+        .expect(404, /Planta no encontrada/);
+    }
+    // Tampoco mueve una zona propia a la otra planta ni le pone un área ajena.
+    const own = await db
+      .getRepository(Zone)
+      .save({ name: 'Zona MX', manufacturingPlant: tepotzotlan });
+    await app
+      .call('patch', `/zones/${own.id}`, token)
+      .send({ manufacturingPlantId: manizales.id })
+      .expect(404);
+    await app
+      .call('patch', `/zones/${own.id}`, token)
+      .send({ areaId: area.id })
+      .expect(400, /no pertenece a la planta/);
+
+    // Nada cambió en Manizales.
+    expect(
+      await db.getRepository(Zone).findOneByOrFail({ id: zone.id }),
+    ).toMatchObject({ name: 'Zona CO', isActive: true });
+    expect(
+      await db
+        .getRepository(ManufacturingPlant)
+        .findOneByOrFail({ id: manizales.id }),
+    ).toMatchObject({ name: 'Manizales', isActive: true });
+
+    // Sí administra los de su planta.
+    await app
+      .call('patch', `/zones/${own.id}`, token)
+      .send({ name: 'Zona MX 2' })
+      .expect(200);
+  });
+  it('quien crea una planta queda asignado a ella y puede administrarla', async () => {
+    const token = await app.sessionsFor.adminTepotzotlan();
+    const created = await app
+      .call('post', '/manufacturing-plants', token)
+      .send({
+        name: 'Planta nueva',
+        link: 'https://nueva.test',
+        lat: 2,
+        lng: 2,
+      })
+      .expect(201);
+    const admin = await app.dataSource.getRepository(User).findOneOrFail({
+      where: { email: 'admin.tepo@hallazgos.test' },
+      relations: ['manufacturingPlants'],
+    });
+    expect(admin.manufacturingPlants.map(({ id }) => id)).toContain(
+      created.body.id,
+    );
+    await app
+      .call('patch', `/manufacturing-plants/${created.body.id}`, token)
+      .send({ name: 'Planta renombrada' })
+      .expect(200);
+  });
+  it('no reactiva una planta a la que el administrador no está asignado', async () => {
+    const orphan = await app.dataSource.getRepository(ManufacturingPlant).save({
+      name: 'Planta sin asignar',
+      link: 'https://sin-asignar.test',
+      lat: 3,
+      lng: 3,
+      isActive: false,
+    });
+    await app
+      .call(
+        'patch',
+        `/catalogs/manufacturing-plants/${orphan.id}/activate`,
+        app.tokens.admin,
+      )
+      .expect(404);
+    expect(
+      await app.dataSource
+        .getRepository(ManufacturingPlant)
+        .existsBy({ id: orphan.id, isActive: false }),
+    ).toBe(true);
+  });
   it('no reactiva un tipo con criterio padre inactivo', async () => {
     const db = app.dataSource;
     await db

@@ -78,6 +78,16 @@ export class RequestContextService {
     return plantId;
   }
 
+  /**
+   * Un registro de otra planta (zona, área, proceso…) responde 404 con su
+   * propio mensaje, como si no existiera.
+   */
+  assertOwnPlantRecord(plantId: number, notFoundMessage: string): void {
+    if (!this.manufacturingPlantIds.includes(Number(plantId))) {
+      throw new NotFoundException(notFoundMessage);
+    }
+  }
+
   get isAdmin(): boolean {
     return this.user.role === ROLE_ADMINISTRADOR;
   }

@@ -31,6 +31,12 @@ describe('pdfThumbnails', () => {
       .png()
       .toFile(file('transparente.png'));
     await writeFile(file('no-es-imagen.png'), 'texto');
+    // 8000 × 5001 px (más de 40 MP), un solo color: pesa poco.
+    await sharp({
+      create: { width: 8000, height: 5001, channels: 3, background: '#fff' },
+    })
+      .png()
+      .toFile(file('enorme.png'));
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
@@ -80,6 +86,10 @@ describe('pdfThumbnails', () => {
         ended: true,
       }),
     ]);
+  });
+
+  it('una imagen de más de 40 megapíxeles queda sin miniatura (no se decodifica)', async () => {
+    await expect(pdfThumbnails([file('enorme.png')])).resolves.toEqual([null]);
   });
 
   it('sin imágenes no hace nada', async () => {

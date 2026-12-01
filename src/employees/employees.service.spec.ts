@@ -35,7 +35,7 @@ describe('EmployeesService', () => {
     areaId: 4,
     positionId: 5,
     genderId: 6,
-    manufacturingPlantsIds: [1, 3],
+    manufacturingPlantsIds: [1],
   };
 
   beforeEach(async () => {
@@ -82,6 +82,13 @@ describe('EmployeesService', () => {
   });
 
   describe('create', () => {
+    it('una planta que no es del usuario responde 404 sin guardar (antes se descartaba y podía quedar sin plantas)', async () => {
+      await expect(
+        as(() => service.create({ ...dto, manufacturingPlantsIds: [1, 3] })),
+      ).rejects.toThrow(new NotFoundException('Planta no encontrada'));
+      expect(employees.save).not.toHaveBeenCalled();
+    });
+
     it('guarda el empleado solo con las plantas del usuario', async () => {
       await as(() => service.create(dto));
 
@@ -347,6 +354,10 @@ describe('EmployeesService', () => {
         manufacturingPlants: [manizales],
       });
       expect(areas.findOne).not.toHaveBeenCalled();
+      // Sin plantas en la petición no se toca la relación.
+      expect(employees.save.mock.calls[0][0]).not.toHaveProperty(
+        'manufacturingPlants',
+      );
     });
 
     it('con datos completos reemplaza catálogos y plantas (solo las del usuario)', async () => {
@@ -355,6 +366,65 @@ describe('EmployeesService', () => {
       expect(result).toMatchObject({
         area: { id: 4 },
         manufacturingPlants: [tepotzotlan],
+      });
+    });
+
+    describe('colaborador compartido con una planta que el usuario no tiene', () => {
+      const onlyTepotzotlan = buildAdmin({
+        manufacturingPlants: [tepotzotlan],
+      });
+      const asTepotzotlan = <R>(fn: () => R): Promise<Awaited<R>> =>
+        runAsUser(onlyTepotzotlan, fn as () => Promise<Awaited<R>>);
+
+      beforeEach(() => {
+        // findOne de la edición: solo las plantas del usuario (filtro por
+        // planta en el join). La lectura completa trae también Manizales.
+        employees.findOne
+          .mockResolvedValueOnce({
+            ...current(),
+            manufacturingPlants: [tepotzotlan],
+          } as Employee)
+          .mockResolvedValueOnce({
+            id: 7,
+            manufacturingPlants: [tepotzotlan, manizales],
+          } as Employee);
+      });
+
+      it('editar solo el nombre no le quita la otra planta', async () => {
+        const result = await asTepotzotlan(() =>
+          service.update(7, { name: 'Ana María' }),
+        );
+
+        expect(employees.save.mock.calls[0][0]).not.toHaveProperty(
+          'manufacturingPlants',
+        );
+        expect(result.manufacturingPlants).toEqual([tepotzotlan]);
+      });
+
+      it('al cambiar sus plantas conserva la que el usuario no administra', async () => {
+        const result = await asTepotzotlan(() =>
+          service.update(7, { manufacturingPlantsIds: [1] }),
+        );
+
+        expect(employees.findOne).toHaveBeenLastCalledWith({
+          where: { id: 7 },
+          relations: ['manufacturingPlants'],
+          select: { id: true, manufacturingPlants: { id: true } },
+        });
+        expect(employees.save.mock.calls[0][0]).toMatchObject({
+          manufacturingPlants: [manizales, tepotzotlan],
+        });
+        // La respuesta solo muestra las plantas del usuario.
+        expect(result.manufacturingPlants).toEqual([tepotzotlan]);
+      });
+
+      it('pedir la planta que no administra responde 404 sin guardar', async () => {
+        await expect(
+          asTepotzotlan(() =>
+            service.update(7, { manufacturingPlantsIds: [1, 2] }),
+          ),
+        ).rejects.toThrow(new NotFoundException('Planta no encontrada'));
+        expect(employees.save).not.toHaveBeenCalled();
       });
     });
 

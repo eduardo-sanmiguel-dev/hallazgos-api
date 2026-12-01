@@ -857,6 +857,7 @@ describe('UsersService', () => {
           cancelEvidence: false,
         },
         isGembaWalkObserver: false,
+        eppAccess: false,
       });
       expect(users.findOne).toHaveBeenCalledWith(
         expect.objectContaining({

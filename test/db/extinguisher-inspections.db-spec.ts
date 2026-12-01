@@ -7,13 +7,17 @@
  */
 import { binaryParser } from '../utils/index.js';
 import { createE2eApp, type E2eApp } from './e2e-app.js';
+import { EPP_USER_EMAILS } from '../../src/epps/epp-access.js';
 import { countMatching, recordQueries } from './query-recorder.js';
 
 describe('E2E: inspecciones de extintores', () => {
   let e2e: E2eApp;
+  // Las inspecciones las registra el correo de EPP (no administrador).
+  let eppUser: string;
 
   beforeAll(async () => {
     e2e = await createE2eApp();
+    eppUser = await e2e.sessionsFor.eppUser();
   });
 
   afterAll(() => e2e?.close());
@@ -40,11 +44,12 @@ describe('E2E: inspecciones de extintores', () => {
 
   it('registra una inspección y descarga su formato (Excel)', async () => {
     const created = await e2e
-      .call('post', '/extinguisher-inspections', e2e.tokens.supervisor)
+      .call('post', '/extinguisher-inspections', eppUser)
       .send({ manufacturingPlantId: 1, evaluations: [evaluation()] })
       .expect(201);
 
-    expect(created.body.responsible.email).toBe('supervisor@hallazgos.test');
+    // Responsable: quien la registra (el correo de EPP).
+    expect(created.body.responsible.email).toBe(EPP_USER_EMAILS[0]);
     expect(created.body.evaluations).toHaveLength(1);
 
     const file = await e2e
@@ -62,7 +67,8 @@ describe('E2E: inspecciones de extintores', () => {
     const list = await e2e
       .call(
         'get',
-        '/extinguisher-inspections?page=1&limit=10&search=Supervisor',
+        // Busca por el nombre de quien la registró.
+        `/extinguisher-inspections?page=1&limit=10&search=${EPP_USER_EMAILS[0].split('@')[0]}`,
         e2e.tokens.supervisor,
       )
       .expect(200);
@@ -71,14 +77,14 @@ describe('E2E: inspecciones de extintores', () => {
 
   it('fechas pasadas responden 400 y datos inválidos también', async () => {
     await e2e
-      .call('post', '/extinguisher-inspections', e2e.tokens.supervisor)
+      .call('post', '/extinguisher-inspections', eppUser)
       .send({
         manufacturingPlantId: 1,
         evaluations: [evaluation({ maintenanceDate: '2020-01-01' })],
       })
       .expect(400, /anteriores a la fecha actual/);
     await e2e
-      .call('post', '/extinguisher-inspections', e2e.tokens.supervisor)
+      .call('post', '/extinguisher-inspections', eppUser)
       .send({
         manufacturingPlantId: 1,
         evaluations: [evaluation({ valve: 'OK' })],
@@ -88,16 +94,12 @@ describe('E2E: inspecciones de extintores', () => {
 
   it('una inspección inexistente o eliminada responde 404; sin sesión 401', async () => {
     const created = await e2e
-      .call('post', '/extinguisher-inspections', e2e.tokens.supervisor)
+      .call('post', '/extinguisher-inspections', eppUser)
       .send({ manufacturingPlantId: 1, evaluations: [evaluation()] })
       .expect(201);
 
     await e2e
-      .call(
-        'delete',
-        `/extinguisher-inspections/${created.body.id}`,
-        e2e.tokens.supervisor,
-      )
+      .call('delete', `/extinguisher-inspections/${created.body.id}`, eppUser)
       .expect(200);
     await e2e
       .call(
@@ -114,7 +116,7 @@ describe('E2E: inspecciones de extintores', () => {
 
   it('editar conserva el historial de evaluaciones y no actualiza una por una', async () => {
     const created = await e2e
-      .call('post', '/extinguisher-inspections', e2e.tokens.supervisor)
+      .call('post', '/extinguisher-inspections', eppUser)
       .send({
         manufacturingPlantId: 1,
         evaluations: [1, 2, 3].map((n) =>
@@ -125,7 +127,7 @@ describe('E2E: inspecciones de extintores', () => {
     const id = created.body.id;
     const edit = (numbers: number[]) =>
       e2e
-        .call('patch', `/extinguisher-inspections/${id}`, e2e.tokens.supervisor)
+        .call('patch', `/extinguisher-inspections/${id}`, eppUser)
         .send({
           evaluations: numbers.map((n) =>
             evaluation({ extinguisherNumber: `E-${n}` }),

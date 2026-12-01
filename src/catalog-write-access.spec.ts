@@ -7,6 +7,7 @@ import {
   createHttpTestApp,
   mockProvider,
 } from '../test/utils/index.js';
+import { EPP_USER_EMAILS } from './epps/epp-access.js';
 const controllers: Type<unknown>[] = [
   require('./manufacturing-plants/manufacturing-plants.controller.js')
     .ManufacturingPlantsController,
@@ -39,7 +40,100 @@ const controllers: Type<unknown>[] = [
     .TypesOfEventsController,
   require('./safety-data-files/safety-data-files.controller.js')
     .SafetyDataFilesController,
+  // Operativos: en la UI solo los ve el administrador.
+  require('./employees/employees.controller.js').EmployeesController,
+  require('./equipments/equipments.controller.js').EquipmentsController,
+  require('./emergency-teams/emergency-teams.controller.js')
+    .EmergencyTeamsController,
+  require('./ics/ics.controller.js').IcsController,
 ];
+
+/** Administrador o correo de EPP_USER_EMAILS (ver EppAccessGuard). */
+const eppControllers: Type<unknown>[] = [
+  require('./epps/epps.controller.js').EppsController,
+  require('./extinguisher-inspections/extinguisher-inspections.controller.js')
+    .ExtinguisherInspectionsController,
+];
+
+/** Rutas de escritura (POST, PATCH, DELETE, PUT) del controller, con ids de ejemplo. */
+const writeRoutes = (Controller: Type<unknown>) => {
+  const prefix = Reflect.getMetadata(PATH_METADATA, Controller);
+  return Object.getOwnPropertyNames(Controller.prototype).flatMap((name) => {
+    const verb = Reflect.getMetadata(
+      METHOD_METADATA,
+      Controller.prototype[name],
+    );
+    if (
+      ![
+        RequestMethod.POST,
+        RequestMethod.PATCH,
+        RequestMethod.DELETE,
+        RequestMethod.PUT,
+      ].includes(verb)
+    )
+      return [];
+    const route = (
+      '/' +
+      prefix +
+      '/' +
+      Reflect.getMetadata(PATH_METADATA, Controller.prototype[name])
+    )
+      .replace(/\/+/g, '/')
+      .replace(/:[^/]+/g, '1');
+    return [{ verb: RequestMethod[verb].toLowerCase(), route }];
+  });
+};
+
+describe.each(eppControllers)('Permisos de escritura EPP: %p', (Controller) => {
+  it('rechaza General y Supervisor; acepta al administrador y al correo de EPP', async () => {
+    const Service = Reflect.getMetadata('design:paramtypes', Controller)[0];
+    const http = await createHttpTestApp({
+      controllers: [Controller],
+      providers: [mockProvider(Service)],
+      user: buildUser(),
+    });
+    try {
+      const routes = writeRoutes(Controller);
+      expect(routes.length).toBeGreaterThan(0);
+      for (const { verb, route } of routes) {
+        for (const user of [buildUser(), buildSupervisor()]) {
+          http.setUser(user);
+          await http.http()[verb](route).send({}).expect(403);
+        }
+        for (const user of [
+          buildAdmin(),
+          buildUser({ email: EPP_USER_EMAILS[0] }),
+        ]) {
+          http.setUser(user);
+          const response = await http.http()[verb](route).send({});
+          expect([401, 403]).not.toContain(response.status);
+        }
+      }
+    } finally {
+      await http.close();
+    }
+  });
+});
+
+it('el correo de EPP no puede escribir en los módulos solo de administrador', async () => {
+  const {
+    EmployeesController,
+  } = require('./employees/employees.controller.js');
+  const Service = Reflect.getMetadata(
+    'design:paramtypes',
+    EmployeesController,
+  )[0];
+  const http = await createHttpTestApp({
+    controllers: [EmployeesController],
+    providers: [mockProvider(Service)],
+    user: buildUser({ email: EPP_USER_EMAILS[0] }),
+  });
+  try {
+    await http.http().post('/employees').send({}).expect(403);
+  } finally {
+    await http.close();
+  }
+});
 describe.each(controllers)('Permisos de escritura: %p', (Controller) => {
   it('rechaza General y Supervisor en cada ruta de escritura', async () => {
     const Service = Reflect.getMetadata('design:paramtypes', Controller)[0];

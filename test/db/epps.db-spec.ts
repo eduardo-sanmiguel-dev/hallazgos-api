@@ -9,6 +9,7 @@ import {
 import { Equipment } from '../../src/equipments/entities/index.js';
 import { Genre } from '../../src/genres/entities/genre.entity.js';
 import { createE2eApp, type E2eApp } from './e2e-app.js';
+import { EPP_USER_EMAILS } from '../../src/epps/epp-access.js';
 import { countMatching, recordQueries } from './query-recorder.js';
 
 // PNG de 1x1 como firma (data URL, como la manda el UI).
@@ -21,9 +22,12 @@ describe('E2E: EPP y equipos', () => {
   let employeeColombia: Employee;
   let casco: Equipment;
   let equipoColombia: Equipment;
+  // Las entregas las registra el correo de EPP (no administrador).
+  let eppUser: string;
 
   beforeAll(async () => {
     e2e = await createE2eApp();
+    eppUser = await e2e.sessionsFor.eppUser();
     const repo = <T>(entity: new () => T) =>
       e2e.dataSource.getRepository(entity);
     const { tepotzotlan, manizales } = e2e.base.plants;
@@ -70,7 +74,7 @@ describe('E2E: EPP y equipos', () => {
 
   it('registra una entrega y aparece en la lista paginada de la planta', async () => {
     await e2e
-      .call('post', '/epps', e2e.tokens.general)
+      .call('post', '/epps', eppUser)
       .send(delivery(employee.id, casco.id))
       .expect(201, { message: 'EPP created successfully' });
 
@@ -124,10 +128,8 @@ describe('E2E: EPP y equipos', () => {
         observations: 'talla M',
         equipment: { id: casco.id, name: 'Casco' },
         signature: SIGNATURE,
-        createBy: {
-          id: e2e.base.users.general.id,
-          name: e2e.base.users.general.name,
-        },
+        // La registró el correo de EPP (ver sessionsFor.eppUser).
+        createBy: { id: expect.any(Number), name: EPP_USER_EMAILS[0] },
       },
     ]);
   });
@@ -171,13 +173,13 @@ describe('E2E: EPP y equipos', () => {
       },
     ]);
     await e2e
-      .call('post', '/epps', e2e.tokens.general)
+      .call('post', '/epps', eppUser)
       .send(delivery(other.id, casco.id))
       .expect(201);
 
     const queries = await recordQueries(() =>
       e2e
-        .call('post', '/epps', e2e.tokens.general)
+        .call('post', '/epps', eppUser)
         .send({
           employeeId: other.id,
           signature: SIGNATURE,
@@ -257,14 +259,14 @@ describe('E2E: EPP y equipos', () => {
 
     it('entregar a un empleado de otra planta responde 404', async () => {
       await e2e
-        .call('post', '/epps', e2e.tokens.general)
+        .call('post', '/epps', eppUser)
         .send(delivery(employeeColombia.id, casco.id))
         .expect(404);
     });
 
     it('un cuerpo de más de 100 KB (p. ej. una firma enorme) responde 413 en español, no 500', async () => {
       const res = await e2e
-        .call('post', '/epps', e2e.tokens.general)
+        .call('post', '/epps', eppUser)
         .send({
           ...delivery(employee.id, casco.id),
           signature: `data:image/png;base64,${'A'.repeat(150_000)}`,
@@ -279,7 +281,7 @@ describe('E2E: EPP y equipos', () => {
 
     it('un JSON mal formado responde 400 en español, sin el texto del lector', async () => {
       const res = await e2e
-        .call('post', '/epps', e2e.tokens.general)
+        .call('post', '/epps', eppUser)
         .set('Content-Type', 'application/json')
         .send('{"employeeId": 1,')
         .expect(400);
@@ -292,7 +294,7 @@ describe('E2E: EPP y equipos', () => {
 
     it('entregar un equipo de otra planta responde 404', async () => {
       await e2e
-        .call('post', '/epps', e2e.tokens.general)
+        .call('post', '/epps', eppUser)
         .send(delivery(employee.id, equipoColombia.id))
         .expect(404);
     });
@@ -323,11 +325,11 @@ describe('E2E: EPP y equipos', () => {
 
     it('una entrega sin equipos o sin empleado responde 400 y sin sesión 401', async () => {
       await e2e
-        .call('post', '/epps', e2e.tokens.general)
+        .call('post', '/epps', eppUser)
         .send({ ...delivery(employee.id, casco.id), equipments: [] })
         .expect(400);
       await e2e
-        .call('post', '/epps', e2e.tokens.general)
+        .call('post', '/epps', eppUser)
         .send({ signature: SIGNATURE, equipments: [] })
         .expect(400);
       await e2e
@@ -350,15 +352,17 @@ describe('E2E: EPP y equipos', () => {
     });
 
     it('un equipo de otra planta no se ve, no se edita ni se borra (404)', async () => {
+      // Editar y borrar es de administradores: uno de la otra planta.
+      const adminTepotzotlan = await e2e.sessionsFor.adminTepotzotlan();
       await e2e
         .call('get', `/equipments/${equipoColombia.id}`, e2e.tokens.general)
         .expect(404);
       await e2e
-        .call('patch', `/equipments/${equipoColombia.id}`, e2e.tokens.general)
+        .call('patch', `/equipments/${equipoColombia.id}`, adminTepotzotlan)
         .send({ price: 10 })
         .expect(404);
       await e2e
-        .call('delete', `/equipments/${equipoColombia.id}`, e2e.tokens.general)
+        .call('delete', `/equipments/${equipoColombia.id}`, adminTepotzotlan)
         .expect(404);
     });
 

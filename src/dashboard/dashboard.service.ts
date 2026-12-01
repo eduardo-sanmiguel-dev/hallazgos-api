@@ -762,6 +762,12 @@ export class DashboardService {
     return this.queryWithParams(query, [manufacturingPlantId]);
   }
 
+  /**
+   * Carga de cada responsable solo en la planta seleccionada: los conteos
+   * (total, mes actual y anterior) se limitan a hallazgos de esa planta.
+   * Antes sumaban los de todas sus plantas y listaban a quien solo tenía
+   * hallazgos en otra.
+   */
   findRankingOfResponsibles(manufacturingPlantId: number) {
     const query = `SELECT
       u.id                                                                                      AS user_id,
@@ -799,6 +805,7 @@ export class DashboardService {
         COUNT(CASE WHEN e.status = 'Cancelado' THEN 1 END) AS canceladas
       FROM evidence_responsibles_user eru
       JOIN evidence e ON eru."evidenceId" = e.id
+      WHERE e."manufacturingPlantId" = $1
       GROUP BY eru."userId"
     ) a ON u.id = a."userId"
     LEFT JOIN (
@@ -809,7 +816,8 @@ export class DashboardService {
         COUNT(CASE WHEN e.status = 'Cancelado' THEN 1 END) AS canceladas
       FROM evidence_responsibles_user eru
       JOIN evidence e ON eru."evidenceId" = e.id
-      WHERE e."createdAt" >= DATE_TRUNC('month', NOW())
+      WHERE e."manufacturingPlantId" = $1
+        AND e."createdAt" >= DATE_TRUNC('month', NOW())
         AND e."createdAt" <= NOW()
       GROUP BY eru."userId"
     ) ma ON u.id = ma."userId"
@@ -821,7 +829,8 @@ export class DashboardService {
         COUNT(CASE WHEN e.status = 'Cancelado' THEN 1 END) AS canceladas
       FROM evidence_responsibles_user eru
       JOIN evidence e ON eru."evidenceId" = e.id
-      WHERE e."createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+      WHERE e."manufacturingPlantId" = $1
+        AND e."createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
         AND e."createdAt" <= NOW() - INTERVAL '1 month'
       GROUP BY eru."userId"
     ) mp2 ON u.id = mp2."userId"

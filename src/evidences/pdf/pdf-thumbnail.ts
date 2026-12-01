@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 
 import { traced } from '../../shared/tracing/traced.js';
+import { MAX_IMAGE_PIXELS } from '../../shared/utils/image-upload.js';
 
 /**
  * Miniaturas JPG para las celdas de imagen de los PDF (50×50 pt).
@@ -24,7 +25,11 @@ const MAX_CONCURRENT = 2;
 /** data: URI JPG de la imagen, o null si no existe o no es una imagen. */
 const pdfThumbnail = async (file: string) => {
   try {
-    const jpeg = await sharp(file, { failOn: 'none' })
+    // Con demasiados píxeles falla y queda sin miniatura (no agota memoria).
+    const jpeg = await sharp(file, {
+      failOn: 'none',
+      limitInputPixels: MAX_IMAGE_PIXELS,
+    })
       .rotate()
       .resize(THUMBNAIL_PX, THUMBNAIL_PX, {
         fit: 'inside',

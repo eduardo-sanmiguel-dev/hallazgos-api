@@ -163,4 +163,49 @@ describe('E2E: Gemba Walk', () => {
       .call('get', '/gemba-walk/calendar/9999', e2e.tokens.admin)
       .expect(404);
   });
+
+  it('un administrador de una planta no puede mover ni reprogramar eventos de otra', async () => {
+    const admin = e2e.tokens.admin;
+    const zoneOf = async (plantId: number, nameLocation: string) =>
+      (
+        await e2e
+          .call('post', '/gemba-walk/zones', admin)
+          .send({
+            manufacturingPlantId: plantId,
+            nameZone: 'Patio',
+            nameLocation,
+          })
+          .expect(201)
+      ).body.id as number;
+    const zoneTepotzotlan = await zoneOf(1, 'Andén');
+    const zoneColombia = await zoneOf(2, 'Bodega');
+    const scheduledAt = inMinutes(60 * 24 * 3);
+    const [event] = (
+      await e2e
+        .call('post', '/gemba-walk/calendar', admin)
+        .send({ events: [{ gembaWalkZoneId: zoneColombia, scheduledAt }] })
+        .expect(201)
+    ).body;
+
+    const adminTepotzotlan = await e2e.sessionsFor.adminTepotzotlan();
+    await e2e
+      .call('patch', '/gemba-walk/calendar', adminTepotzotlan)
+      .send({
+        events: [
+          {
+            id: event.id,
+            gembaWalkZoneId: zoneTepotzotlan,
+            scheduledAt: inMinutes(60 * 24 * 4),
+          },
+        ],
+      })
+      .expect(404, new RegExp(`Evento\\(s\\) #${event.id} no encontrado`));
+
+    // Sigue en su planta, zona y fecha.
+    const stored = await e2e
+      .call('get', `/gemba-walk/calendar/${event.id}`, admin)
+      .expect(200);
+    expect(stored.body.gembaWalkZone.id).toBe(zoneColombia);
+    expect(new Date(stored.body.scheduledAt).toISOString()).toBe(scheduledAt);
+  });
 });

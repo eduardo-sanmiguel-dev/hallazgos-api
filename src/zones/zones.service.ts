@@ -1,5 +1,6 @@
 import { catalogIncludesInactive } from '../shared/utils/catalog-visibility.js';
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -39,12 +40,16 @@ export class ZonesService {
   async create(createZoneDto: CreateZoneDto): Promise<Zone> {
     const createdBy = this.requestContext.userId;
 
+    // Solo en una planta propia (los catálogos se administran por planta).
+    this.requestContext.assertManufacturingPlant(
+      createZoneDto.manufacturingPlantId,
+    );
     const manufacturingPlant = await this.manufacturingPlantsService.findOne(
       createZoneDto.manufacturingPlantId,
     );
 
     const area = createZoneDto.areaId
-      ? await this.areasService.findOne(createZoneDto.areaId)
+      ? await this.areaOfPlant(createZoneDto.areaId, manufacturingPlant.id)
       : null;
 
     const zone = await this.zoneRepository.create({
@@ -159,6 +164,17 @@ export class ZonesService {
     return zone;
   }
 
+  /** El área de una zona debe ser de la misma planta. */
+  private async areaOfPlant(areaId: number, plantId: number) {
+    const area = await this.areasService.findOne(areaId);
+    if (area.manufacturingPlant.id !== plantId) {
+      throw new BadRequestException(
+        'El área no pertenece a la planta de la zona.',
+      );
+    }
+    return area;
+  }
+
   /** Zonas activas por "Planta - Zona", en una sola consulta. */
   findAllByManufacturingPlantNames(names: string[]): Promise<Zone[]> {
     return findActiveByPlantQualifiedNames(this.zoneRepository, names);
@@ -168,6 +184,15 @@ export class ZonesService {
     const updatedBy = this.requestContext.userId;
 
     const current = await this.findOne(id);
+    this.requestContext.assertOwnPlantRecord(
+      current.manufacturingPlant.id,
+      `Zona #${id} no encontrada`,
+    );
+    if (updateZoneDto.manufacturingPlantId) {
+      this.requestContext.assertManufacturingPlant(
+        updateZoneDto.manufacturingPlantId,
+      );
+    }
 
     // Sin planta se conserva la actual (antes findOne(undefined) devolvía
     // cualquier planta). areaId: null quita el área; si no llega, se conserva.
@@ -181,7 +206,7 @@ export class ZonesService {
       updateZoneDto.areaId === undefined
         ? current.area
         : updateZoneDto.areaId
-          ? await this.areasService.findOne(updateZoneDto.areaId)
+          ? await this.areaOfPlant(updateZoneDto.areaId, manufacturingPlant.id)
           : null;
 
     const zone = await this.zoneRepository.preload({
@@ -210,6 +235,10 @@ export class ZonesService {
   async remove(id: number): Promise<Zone> {
     const updatedBy = this.requestContext.userId;
     const zone = await this.findOne(id);
+    this.requestContext.assertOwnPlantRecord(
+      zone.manufacturingPlant.id,
+      `Zona #${id} no encontrada`,
+    );
 
     zone.isActive = false;
     zone.updatedBy = { id: updatedBy } as User;

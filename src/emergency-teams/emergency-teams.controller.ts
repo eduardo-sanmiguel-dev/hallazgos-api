@@ -7,7 +7,9 @@ import {
   Param,
   Delete,
   Query,
+  UseGuards,
 } from '@nestjs/common';
+import { AdminGuard } from '../shared/guards/admin.guard.js';
 
 import {
   CreateEmergencyTeamDto,
@@ -22,6 +24,7 @@ export class EmergencyTeamsController {
   constructor(private readonly emergencyTeamsService: EmergencyTeamsService) {}
 
   @Post()
+  @UseGuards(AdminGuard)
   create(@Body() createEmergencyTeamDto: CreateEmergencyTeamDto) {
     return this.emergencyTeamsService.create(createEmergencyTeamDto);
   }
@@ -40,6 +43,7 @@ export class EmergencyTeamsController {
   }
 
   @Patch(':id')
+  @UseGuards(AdminGuard)
   update(
     @Param('id') id: string,
     @Body() updateEmergencyTeamDto: UpdateEmergencyTeamDto,
@@ -48,6 +52,7 @@ export class EmergencyTeamsController {
   }
 
   @Delete(':id')
+  @UseGuards(AdminGuard)
   remove(@Param('id') id: string) {
     return this.emergencyTeamsService.remove(+id);
   }

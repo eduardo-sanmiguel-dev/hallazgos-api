@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import sharp from 'sharp';
-import { FindOperator } from 'typeorm';
+import { FindOperator, In } from 'typeorm';
 import XlsxPopulate from 'xlsx-populate';
 
 import {
@@ -44,6 +44,10 @@ import { ManufacturingPlantsService } from '../manufacturing-plants/manufacturin
 import { ProcessesService } from '../processes/processes.service.js';
 import { SecondaryTypesService } from '../secondary-types/secondary-types.service.js';
 import { User } from '../users/entities/user.entity.js';
+import { Area } from '../areas/entities/area.entity.js';
+import { ManufacturingPlant } from '../manufacturing-plants/entities/manufacturing-plant.entity.js';
+import { Processes } from '../processes/entities/processes.entity.js';
+import { Zone } from '../zones/entities/zone.entity.js';
 import { UsersService } from '../users/users.service.js';
 import { ZonesService } from '../zones/zones.service.js';
 import { Comment } from './entities/comments.entity.js';
@@ -1848,6 +1852,8 @@ describe('EvidencesService', () => {
     });
     type FakeResponse = ReturnType<typeof response>;
     let namesById: Map<number, string>;
+    // Consultas de nombres de la hoja de filtros: [entidad, where].
+    let nameLookups: [unknown, Record<string, unknown>][];
 
     beforeEach(() => {
       evidences.find.mockResolvedValue([listed()]);
@@ -1875,13 +1881,16 @@ describe('EvidencesService', () => {
         [2, 'Condición insegura'],
         [12, 'Producción'],
       ]);
+      nameLookups = [];
       Object.assign(evidences, {
         manager: {
-          getRepository: () => ({
-            findBy: async ({ id }: { id: FindOperator<number[]> }) =>
-              (id.value as number[])
+          getRepository: (entity: unknown) => ({
+            findBy: async (where: { id: FindOperator<number[]> }) => {
+              nameLookups.push([entity, where]);
+              return (where.id.value as number[])
                 .filter((value) => namesById.has(value))
-                .map((value) => ({ id: value, name: namesById.get(value) })),
+                .map((value) => ({ id: value, name: namesById.get(value) }));
+            },
           }),
         },
       });
@@ -2057,6 +2066,37 @@ describe('EvidencesService', () => {
         expect(byField['Proceso']).toBe('Producción');
         expect(byField['Fecha inicio']).toBe(PERIOD.startDate);
         expect(byField['Fecha fin']).toBe(PERIOD.endDate);
+      });
+
+      it('solo resuelve nombres dentro de las plantas del usuario; los de otra planta quedan como ID', async () => {
+        namesById.set(2, 'Manizales');
+        const { file, res } = await downloadXlsx({
+          manufacturingPlantId: 2,
+          areaIds: '6',
+          zoneIds: '7',
+          responsibleIds: '300',
+          processIds: '12',
+        });
+        const rows = (await workbookOf(file))
+          .sheet('Filtros')
+          .usedRange()
+          .value() as string[][];
+        const byField = Object.fromEntries(
+          rows.map(([field, value]) => [field, value]),
+        );
+
+        // La planta ajena no se nombra, ni en la hoja ni en el archivo.
+        expect(byField['Planta']).toBe('ID 2');
+        expect(String(res.setHeader.mock.calls)).not.toContain('Manizales');
+        const own = { id: In([plant.id]) };
+        const scopeOf = (entity: unknown) =>
+          nameLookups.find(([target]) => target === entity)?.[1];
+        for (const entity of [Area, Zone, Processes]) {
+          expect(scopeOf(entity)).toMatchObject({ manufacturingPlant: own });
+        }
+        expect(scopeOf(User)).toMatchObject({ manufacturingPlants: own });
+        // Ninguna consulta de nombres busca plantas.
+        expect(scopeOf(ManufacturingPlant)).toBeUndefined();
       });
 
       it('los filtros sueltos se suman a sus listas sin repetir', async () => {

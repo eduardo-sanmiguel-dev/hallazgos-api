@@ -13,7 +13,9 @@ import {
   Query,
   Logger,
   NotFoundException,
+  UseGuards,
 } from '@nestjs/common';
+import { EppAccessGuard } from '../shared/guards/epp-access.guard.js';
 
 import XlsxPopulate from 'xlsx-populate';
 import ExcelJS from 'exceljs';
@@ -57,6 +59,7 @@ export class EppsController {
   constructor(private readonly eppsService: EppsService) {}
 
   @Post()
+  @UseGuards(EppAccessGuard)
   @Idempotent()
   create(@Body() createEppDto: CreateEppDto) {
     return this.eppsService.create(createEppDto);
@@ -243,16 +246,19 @@ export class EppsController {
   }
 
   @Patch(':id')
+  @UseGuards(EppAccessGuard)
   update(@Param('id') id: string, @Body() updateEppDto: UpdateEppDto) {
     return this.eppsService.update(+id, updateEppDto);
   }
 
   @Delete(':id')
+  @UseGuards(EppAccessGuard)
   remove(@Param('id') id: string) {
     return this.eppsService.remove(+id);
   }
 
   @Delete('history/:equipmentHistoryId')
+  @UseGuards(EppAccessGuard)
   removeHistory(@Param('equipmentHistoryId') equipmentHistoryId: string) {
     return this.eppsService.removeHistory(+equipmentHistoryId);
   }

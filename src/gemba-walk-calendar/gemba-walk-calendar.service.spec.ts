@@ -300,6 +300,32 @@ describe('GembaWalkCalendarService', () => {
       expect(operand(conflictWhere[0].id)).toEqual([1, 2]);
     });
 
+    it('solo busca los eventos dentro de las plantas del usuario', async () => {
+      calendars.find.mockResolvedValueOnce([]); // sin choques
+
+      await update([{ id: 1 }]);
+
+      const where = calendars.find.mock.calls[0][0].where as {
+        gembaWalkZone: { manufacturingPlant: { id: unknown } };
+      };
+      expect(operand(where.gembaWalkZone.manufacturingPlant.id)).toEqual([
+        1, 2,
+      ]);
+    });
+
+    it('un evento de otra planta responde 404 sin guardar nada', async () => {
+      // La consulta, ya filtrada por planta, no lo devuelve.
+      calendars.find.mockReset();
+      calendars.find.mockResolvedValueOnce([stored({ id: 1 })]);
+
+      await expect(
+        update([{ id: 1 }, { id: 5, gembaWalkZoneId: 7 }]),
+      ).rejects.toThrow(
+        new NotFoundException('Evento(s) #5 no encontrado(s) o inactivo(s)'),
+      );
+      expect(calendars.save).not.toHaveBeenCalled();
+    });
+
     it('ids repetidos en la petición responden 400', async () => {
       await expect(update([{ id: 1 }, { id: 1 }])).rejects.toThrow(
         new BadRequestException('Hay eventos repetidos en la petición'),

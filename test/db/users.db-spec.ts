@@ -166,6 +166,102 @@ describe('E2E: usuarios', () => {
     expect(res.body).not.toHaveProperty('password');
   });
 
+  describe('un administrador de una sola planta', () => {
+    let plantAdmin: string;
+    let twoPlants: number;
+    let onlyHisPlant: number;
+
+    const create = async (email: string, plants: string[]) => {
+      const res = await e2e
+        .call('post', '/users', e2e.tokens.admin)
+        .send({
+          ...newUser,
+          name: email,
+          email,
+          rule: 'Administrador',
+          manufacturingPlantNames: plants,
+        })
+        .expect(201);
+      return res.body.id as number;
+    };
+    const edit = (email: string, plants: string[]) => ({
+      name: 'Editado',
+      email,
+      password: 'Clave-Cambiada-1',
+      rule: 'General',
+      manufacturingPlantNames: plants,
+    });
+
+    beforeAll(async () => {
+      await create('admin.tepo@hallazgos.test', ['Tepotzotlán']);
+      twoPlants = await create('dos.plantas@hallazgos.test', [
+        'Tepotzotlán',
+        'Manizales',
+      ]);
+      onlyHisPlant = await create('solo.tepo@hallazgos.test', ['Tepotzotlán']);
+      const res = await e2e
+        .call('post', '/auth/login')
+        .send({
+          email: 'admin.tepo@hallazgos.test',
+          password: newUser.password,
+        })
+        .expect(201);
+      plantAdmin = res.body.token;
+    });
+
+    it('no puede cambiar contraseña, rol ni plantas de un usuario que también es de otra planta', async () => {
+      const res = await e2e
+        .call('patch', `/users/${twoPlants}`, plantAdmin)
+        .send(edit('dos.plantas@hallazgos.test', ['Tepotzotlán']))
+        .expect(403);
+      expect(res.body.message).toMatch(/plantas que no administras/);
+
+      // Sigue igual: mismas plantas, rol y contraseña.
+      const after = await e2e
+        .call('get', `/users/${twoPlants}`, e2e.tokens.admin)
+        .expect(200);
+      expect(after.body.role).toBe('Administrador');
+      expect(
+        after.body.manufacturingPlants.map(({ name }) => name).sort(),
+      ).toEqual(['Manizales', 'Tepotzotlán']);
+      await e2e
+        .call('post', '/auth/login')
+        .send({
+          email: 'dos.plantas@hallazgos.test',
+          password: newUser.password,
+        })
+        .expect(201);
+    });
+
+    it('no puede darlo de baja ni reactivarlo', async () => {
+      await e2e.call('delete', `/users/${twoPlants}`, plantAdmin).expect(403);
+
+      await e2e
+        .call('delete', `/users/${twoPlants}`, e2e.tokens.admin)
+        .expect(200);
+      await e2e
+        .call('patch', `/catalogs/users/${twoPlants}/activate`, plantAdmin)
+        .expect(403);
+      await e2e
+        .call(
+          'patch',
+          `/catalogs/users/${twoPlants}/activate`,
+          e2e.tokens.admin,
+        )
+        .expect(200);
+    });
+
+    it('sí gestiona a los usuarios que son solo de su planta', async () => {
+      await e2e
+        .call('patch', `/users/${onlyHisPlant}`, plantAdmin)
+        .send(edit('solo.tepo@hallazgos.test', ['Tepotzotlán']))
+        .expect(200);
+      await e2e
+        .call('delete', `/users/${onlyHisPlant}`, plantAdmin)
+        .expect(200);
+    });
+  });
+
   it('un usuario General no puede hacerse Administrador (403)', async () => {
     const { id } = e2e.base.users.generalColombia;
 

@@ -22,6 +22,8 @@ describe('CatalogLifecycleService', () => {
   function makeRepository() {
     return {
       findOne: jest.fn().mockResolvedValue({ id: 9 }),
+      // ¿El usuario está asignado a la planta? (reactivar plantas)
+      exists: jest.fn().mockResolvedValue(true),
       findOneOrFail: jest.fn().mockImplementation(async () => row),
       update: jest.fn().mockResolvedValue({ affected: 1 }),
       createQueryBuilder: jest.fn().mockImplementation(() => query),
@@ -99,6 +101,22 @@ describe('CatalogLifecycleService', () => {
     );
     expect(repository.update).not.toHaveBeenCalled();
   });
+  it('una planta solo la reactiva quien está asignado a ella (aunque esté inactiva)', async () => {
+    await expect(activate('manufacturing-plants')).resolves.toEqual({
+      id: 9,
+      isActive: true,
+    });
+    expect(repository.exists).toHaveBeenCalledWith({
+      where: { id: 77, manufacturingPlants: { id: 9 } },
+    });
+
+    repository.update.mockClear();
+    repository.exists.mockResolvedValue(false);
+    await expect(activate('manufacturing-plants')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(repository.update).not.toHaveBeenCalled();
+  });
   it('no reactiva registros sin ninguna planta dentro de sus permisos', async () => {
     row.manufacturingPlants = [{ id: 2, isActive: true }];
     await expect(activate('users')).rejects.toBeInstanceOf(NotFoundException);
@@ -110,13 +128,25 @@ describe('CatalogLifecycleService', () => {
     );
   });
   it('un usuario necesita una planta activa y permitida', async () => {
-    row.manufacturingPlants = [
-      { ...plant, isActive: false },
-      { id: 2, isActive: true },
-    ];
+    row.manufacturingPlants = [{ ...plant, isActive: false }];
     await expect(activate('users')).rejects.toBeInstanceOf(BadRequestException);
     row.manufacturingPlants = [plant];
     await expect(activate('users')).resolves.toEqual({ id: 9, isActive: true });
+  });
+  it('un usuario que también pertenece a otra planta activa solo lo reactiva un administrador de todas', async () => {
+    row.manufacturingPlants = [plant, { id: 2, isActive: true }];
+    await expect(activate('users')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(repository.update).not.toHaveBeenCalled();
+
+    // Otra planta inactiva no cuenta; y en otros catálogos con varias
+    // plantas (colaboradores) basta compartir una.
+    row.manufacturingPlants = [plant, { id: 2, isActive: false }];
+    await expect(activate('users')).resolves.toEqual({ id: 9, isActive: true });
+    row.manufacturingPlants = [plant, { id: 2, isActive: true }];
+    await expect(activate('employees')).resolves.toEqual({
+      id: 9,
+      isActive: true,
+    });
   });
   it.each([null, { isActive: false }])(
     'un criterio padre no disponible impide reactivar un tipo',

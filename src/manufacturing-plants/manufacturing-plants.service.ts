@@ -6,6 +6,8 @@ import { type FindManyOptions, ILike, In, Repository } from 'typeorm';
 import { findPaginated } from '../shared/utils/index.js';
 
 import { ManufacturingPlant } from './entities/manufacturing-plant.entity.js';
+import { User } from '../users/entities/user.entity.js';
+import { RequestContextService } from '../shared/services/request-context.service.js';
 import {
   CreateManufacturingPlantDto,
   QueryManufacturingPlantDto,
@@ -22,16 +24,32 @@ export class ManufacturingPlantsService {
   constructor(
     @InjectRepository(ManufacturingPlant)
     private readonly manufacturingPlantRepository: Repository<ManufacturingPlant>,
+    private readonly requestContext: RequestContextService,
   ) {}
 
+  /**
+   * Quien crea la planta queda asignado a ella, en la misma transacción:
+   * los catálogos se administran por planta y, sin asignarla, nadie podría
+   * editarla ni asignarla a otros usuarios.
+   */
   async create(
     createManufacturingPlantDto: CreateManufacturingPlantDto,
   ): Promise<ManufacturingPlant> {
-    const manufacturingPlant = await this.manufacturingPlantRepository.create(
-      createManufacturingPlantDto,
-    );
+    const userId = this.requestContext.userId;
 
-    return this.manufacturingPlantRepository.save(manufacturingPlant);
+    return this.manufacturingPlantRepository.manager.transaction(
+      async (manager) => {
+        const manufacturingPlant = await manager.save(
+          manager.create(ManufacturingPlant, createManufacturingPlantDto),
+        );
+        await manager
+          .createQueryBuilder()
+          .relation(User, 'manufacturingPlants')
+          .of(userId)
+          .add(manufacturingPlant.id);
+        return manufacturingPlant;
+      },
+    );
   }
 
   findAll(queryManufacturingPlantDto: QueryManufacturingPlantDto) {
@@ -121,6 +139,7 @@ export class ManufacturingPlantsService {
     updateManufacturingPlantDto: UpdateManufacturingPlantDto,
   ): Promise<ManufacturingPlant> {
     await this.findOne(id);
+    this.requestContext.assertOwnPlantRecord(id, `Planta #${id} no encontrada`);
 
     const manufacturingPlant = await this.manufacturingPlantRepository.preload({
       id,
@@ -132,6 +151,7 @@ export class ManufacturingPlantsService {
 
   async remove(id: number): Promise<ManufacturingPlant> {
     await this.findOne(id);
+    this.requestContext.assertOwnPlantRecord(id, `Planta #${id} no encontrada`);
 
     await this.manufacturingPlantRepository.update(id, {
       isActive: false,

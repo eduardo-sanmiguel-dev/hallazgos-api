@@ -2,6 +2,7 @@
  * E2E (app completa + base de pruebas): CIAEL y sus catálogos (P4).
  */
 import { type ObjectLiteral } from 'typeorm';
+import XlsxPopulate from 'xlsx-populate';
 
 import { AccidentPosition } from '../../src/accident-positions/entities/accident-position.entity.js';
 import { AssociatedTask } from '../../src/associated-tasks/entities/associated-task.entity.js';
@@ -193,6 +194,114 @@ describe('E2E: CIAEL', () => {
       .call('get', '/ciaels/download/excel', e2e.tokens.admin)
       .expect(200);
     expect(excel.headers['content-disposition']).toContain('.xlsx');
+  });
+
+  describe('solo dentro de las plantas del usuario', () => {
+    let record: number;
+
+    beforeAll(async () => {
+      const res = await e2e
+        .call('post', '/ciaels', e2e.tokens.general)
+        .send(ciael())
+        .expect(201);
+      record = res.body.id;
+    });
+
+    /** Colaborador del primer renglón de datos del Excel descargado. */
+    const firstExcelEmployee = async (token: string) => {
+      const excel = await e2e
+        .call('get', '/ciaels/download/excel', token)
+        .buffer(true)
+        .parse((res, done) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => done(null, Buffer.concat(chunks)));
+        })
+        .expect(200);
+      const workbook = await XlsxPopulate.fromDataAsync(excel.body as Buffer);
+      return workbook.sheet('Registro').cell('D9').value();
+    };
+
+    it('un usuario de otra planta no lo ve en el listado, por id ni en el Excel', async () => {
+      const token = e2e.tokens.generalColombia;
+
+      const list = await e2e.call('get', '/ciaels', token).expect(200);
+      expect(list.body).toEqual({ data: [], count: 0 });
+      await e2e.call('get', `/ciaels/${record}`, token).expect(404);
+      await e2e
+        .call(
+          'get',
+          `/ciaels?manufacturingPlantId=${e2e.base.plants.tepotzotlan.id}`,
+          token,
+        )
+        .expect(404, /Planta no encontrada/);
+
+      expect(await firstExcelEmployee(token)).toBeUndefined();
+      // Control: un usuario de la planta sí lo recibe en ese renglón.
+      expect(await firstExcelEmployee(e2e.tokens.general)).toBe('Pedro Ruiz');
+    });
+
+    it('quien tiene ambas plantas filtra por cada una', async () => {
+      const byPlant = (plantId: number) =>
+        e2e
+          .call(
+            'get',
+            `/ciaels?manufacturingPlantId=${plantId}`,
+            e2e.tokens.admin,
+          )
+          .expect(200);
+
+      const tepotzotlan = await byPlant(e2e.base.plants.tepotzotlan.id);
+      expect(tepotzotlan.body.data.map(({ id }) => id)).toContain(record);
+      const manizales = await byPlant(e2e.base.plants.manizales.id);
+      expect(manizales.body.count).toBe(0);
+    });
+
+    it('no registra en una planta ajena ni con colaborador, zona o líder de otra planta', async () => {
+      const { tepotzotlan, manizales } = e2e.base.plants;
+      const colombia = e2e.tokens.generalColombia;
+
+      await e2e
+        .call('post', '/ciaels', colombia)
+        .send({ ...ciael(), manufacturingPlantId: tepotzotlan.id })
+        .expect(404, /Planta no encontrada/);
+
+      const inManizales = { ...ciael(), manufacturingPlantId: manizales.id };
+      await e2e
+        .call('post', '/ciaels', colombia)
+        .send(inManizales)
+        .expect(404, /Colaborador #\d+ no encontrado/);
+
+      const employeeCo = await e2e.dataSource.getRepository(Employee).save({
+        code: 790,
+        name: 'Ana Colombia',
+        manufacturingPlants: [manizales],
+      });
+      await e2e
+        .call('post', '/ciaels', colombia)
+        .send({ ...inManizales, employeeId: employeeCo.id })
+        .expect(404, /Zona #\d+ no encontrada/);
+
+      await e2e
+        .call('post', '/ciaels', colombia)
+        .send({
+          ...inManizales,
+          employeeId: employeeCo.id,
+          zoneId: e2e.base.zoneColombia.id,
+        })
+        .expect(404, /Líder de área #\d+ no encontrado/);
+
+      await e2e
+        .call('post', '/ciaels', colombia)
+        .send({
+          ...inManizales,
+          employeeId: employeeCo.id,
+          zoneId: e2e.base.zoneColombia.id,
+          areaLeaderId: e2e.base.users.generalColombia.id,
+          managerId: e2e.base.users.supervisor.id,
+        })
+        .expect(404, /Gestor en turno #\d+ no encontrado/);
+    });
   });
 
   it('un registro inexistente responde 404 y filtros inválidos 400', async () => {

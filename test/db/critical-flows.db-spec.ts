@@ -23,8 +23,11 @@ describe('Flujos críticos con PostgreSQL', () => {
   let e2e: E2eApp;
   let employee: Employee;
   let equipment: Equipment;
+  // Entregas de EPP: las registra el correo de EPP (no administrador).
+  let eppUser: string;
   beforeAll(async () => {
     e2e = await createE2eApp();
+    eppUser = await e2e.sessionsFor.eppUser();
     const area = await e2e.dataSource
       .getRepository(EmployeeArea)
       .save({ name: 'Pruebas' });
@@ -139,21 +142,71 @@ describe('Flujos críticos con PostgreSQL', () => {
   });
 
   it('no permite leer, editar ni desactivar empleados de plantas ajenas', async () => {
+    // Editar y desactivar es de administradores: uno de la otra planta.
+    const adminColombia = await e2e.sessionsFor.adminColombia();
     await e2e
       .call('get', '/employees/' + employee.id, e2e.tokens.generalColombia)
       .expect(404);
     await e2e
-      .call('patch', '/employees/' + employee.id, e2e.tokens.generalColombia)
+      .call('patch', '/employees/' + employee.id, adminColombia)
       .send({ name: 'Ajeno' })
       .expect(404);
     await e2e
-      .call('delete', '/employees/' + employee.id, e2e.tokens.generalColombia)
+      .call('delete', '/employees/' + employee.id, adminColombia)
       .expect(404);
     expect(
       await e2e.dataSource
         .getRepository(Employee)
         .findOneByOrFail({ id: employee.id }),
     ).toMatchObject({ name: 'Empleado crítico', isActive: true });
+  });
+
+  it('editar un empleado compartido no le quita las plantas que el editor no administra', async () => {
+    const { tepotzotlan, manizales } = e2e.base.plants;
+    const shared = await e2e.dataSource.getRepository(Employee).save({
+      code: 9901,
+      name: 'Empleado compartido',
+      manufacturingPlants: [tepotzotlan, manizales],
+    });
+    const plantsOf = async () =>
+      (
+        await e2e.dataSource.getRepository(Employee).findOneOrFail({
+          where: { id: shared.id },
+          relations: ['manufacturingPlants'],
+        })
+      ).manufacturingPlants
+        .map(({ id }) => id)
+        .sort();
+    const adminTepotzotlan = await e2e.sessionsFor.adminTepotzotlan();
+    const patch = (token: string, body: object) =>
+      e2e.call('patch', '/employees/' + shared.id, token).send(body);
+
+    // Solo el nombre (antes se guardaba el arreglo filtrado y borraba Manizales).
+    const renamed = await patch(adminTepotzotlan, {
+      name: 'Renombrado',
+    }).expect(200);
+    expect(renamed.body.manufacturingPlants.map(({ id }) => id)).toEqual([
+      tepotzotlan.id,
+    ]);
+    expect(await plantsOf()).toEqual([tepotzotlan.id, manizales.id]);
+
+    // Con sus plantas: conserva la que no administra.
+    await patch(adminTepotzotlan, {
+      manufacturingPlantsIds: [tepotzotlan.id],
+    }).expect(200);
+    expect(await plantsOf()).toEqual([tepotzotlan.id, manizales.id]);
+
+    // Pedir la planta ajena responde 404 y no cambia nada.
+    await patch(adminTepotzotlan, {
+      manufacturingPlantsIds: [manizales.id],
+    }).expect(404, /Planta no encontrada/);
+    expect(await plantsOf()).toEqual([tepotzotlan.id, manizales.id]);
+
+    // Quien administra ambas sí puede quitar una.
+    await patch(e2e.tokens.admin, {
+      manufacturingPlantsIds: [tepotzotlan.id],
+    }).expect(200);
+    expect(await plantsOf()).toEqual([tepotzotlan.id]);
   });
 
   it('dos restablecimientos simultáneos con un token solo cambian una vez la contraseña', async () => {
@@ -198,7 +251,7 @@ describe('Flujos críticos con PostgreSQL', () => {
     quantity = 1,
     items?: { id: number; quantity: number; observations: string }[],
   ) =>
-    e2e.call('post', '/epps', e2e.tokens.general).send({
+    e2e.call('post', '/epps', eppUser).send({
       employeeId: employee.id,
       signature: SIGNATURE,
       equipments: items ?? [
@@ -416,7 +469,7 @@ describe('Flujos críticos con PostgreSQL', () => {
       .call('get', '/epps/' + history.epp.id, e2e.tokens.general)
       .expect(404);
     await e2e
-      .call('delete', '/epps/history/' + history.id, e2e.tokens.general)
+      .call('delete', '/epps/history/' + history.id, eppUser)
       .expect(404);
     const response = await e2e
       .call(
@@ -456,7 +509,7 @@ describe('Flujos críticos con PostgreSQL', () => {
     const logError = jest.spyOn(Logger.prototype, 'error').mockImplementation();
     try {
       await e2e
-        .call('delete', '/epps/history/' + history.id, e2e.tokens.general)
+        .call('delete', '/epps/history/' + history.id, eppUser)
         .expect(500);
       expect(
         await e2e.dataSource.getRepository(Epp).existsBy({ id: eppId }),

@@ -12,6 +12,7 @@ import {
 } from '../../test/utils/index.js';
 import { EppsController } from './epps.controller.js';
 import { EppsService } from './epps.service.js';
+import { EPP_USER_EMAILS } from './epp-access.js';
 
 // PNG de 1x1: la firma se guarda como data URL.
 const SIGNATURE =
@@ -28,7 +29,9 @@ describe('EppsController (HTTP)', () => {
     http = await createHttpTestApp({
       controllers: [EppsController],
       providers: [mockProvider(EppsService)],
+      // Correo de EPP (no administrador): las escrituras de EPP lo admiten.
       user: buildUser({
+        email: EPP_USER_EMAILS[0],
         manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
       }),
     });
@@ -438,7 +441,7 @@ describe('EppsController: integridad de la entrega', () => {
       const http = await createHttpTestApp({
         controllers: [EppsController],
         providers: [mockProvider(EppsService)],
-        user: buildUser(),
+        user: buildUser({ email: EPP_USER_EMAILS[0] }),
       });
       try {
         await http.http().post('/epps').send(body).expect(400);

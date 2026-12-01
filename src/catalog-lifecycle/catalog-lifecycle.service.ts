@@ -8,6 +8,7 @@ import { DataSource, type ObjectLiteral } from 'typeorm';
 import { RequestContextService } from '../shared/services/request-context.service.js';
 import { catalogIncludesInactive } from '../shared/utils/catalog-visibility.js';
 import { User } from '../users/entities/user.entity.js';
+import { assertManagesAllPlants } from '../users/user-plant-scope.js';
 import { Employee } from '../employees/entities/employee.entity.js';
 import { ManufacturingPlant } from '../manufacturing-plants/entities/manufacturing-plant.entity.js';
 import { Zone } from '../zones/entities/zone.entity.js';
@@ -90,6 +91,22 @@ export class CatalogLifecycleService {
           )
         )
           throw new NotFoundException('Registro no encontrado');
+        // Una planta solo la reactiva quien está asignado a ella. Se revisa en
+        // la base: la sesión solo trae las plantas activas.
+        if (
+          catalog === 'manufacturing-plants' &&
+          !(await manager.getRepository(User).exists({
+            where: { id: this.context.userId, manufacturingPlants: { id } },
+          }))
+        )
+          throw new NotFoundException('Registro no encontrado');
+        // Un usuario de otras plantas solo lo reactiva un administrador de
+        // todas ellas (igual que PATCH y DELETE /users/:id).
+        if (catalog === 'users')
+          assertManagesAllPlants(
+            row.manufacturingPlants,
+            this.context.manufacturingPlantIds,
+          );
         if (row.isActive) return { id, isActive: true };
         const requireActive = (value: ObjectLiteral | null, label: string) => {
           if (!value?.isActive)

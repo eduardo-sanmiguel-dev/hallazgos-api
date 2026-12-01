@@ -25,8 +25,16 @@ import { imageVariants } from '../../src/evidences/evidence-image-variants.js';
 describe('Regresión de flujos de prioridad media', () => {
   let e2e: E2eApp;
   const images: string[] = [];
+  // Inspecciones: el correo de EPP; ICS y equipos de emergencia:
+  // administradores de una sola planta.
+  let eppUser: string;
+  let adminTepotzotlan: string;
+  let adminColombia: string;
   beforeAll(async () => {
     e2e = await createE2eApp();
+    eppUser = await e2e.sessionsFor.eppUser();
+    adminTepotzotlan = await e2e.sessionsFor.adminTepotzotlan();
+    adminColombia = await e2e.sessionsFor.adminColombia();
   });
   afterAll(async () => {
     for (const p of images) unlinkSync(p);
@@ -115,20 +123,20 @@ describe('Regresión de flujos de prioridad media', () => {
   it('las inspecciones no permiten crear, leer, editar, borrar ni descargar otra planta', async () => {
     const body = { manufacturingPlantId: 2, evaluations: [evaluation()] };
     await e2e
-      .call('post', '/extinguisher-inspections', e2e.tokens.supervisor)
+      .call('post', '/extinguisher-inspections', eppUser)
       .send(body)
       .expect(404);
     const created = await e2e
-      .call('post', '/extinguisher-inspections', e2e.tokens.generalColombia)
+      .call('post', '/extinguisher-inspections', adminColombia)
       .send(body)
       .expect(201);
     const url = '/extinguisher-inspections/' + created.body.id;
     await e2e.call('get', url, e2e.tokens.supervisor).expect(404);
     await e2e
-      .call('patch', url, e2e.tokens.supervisor)
+      .call('patch', url, eppUser)
       .send({ evaluations: [evaluation()] })
       .expect(404);
-    await e2e.call('delete', url, e2e.tokens.supervisor).expect(404);
+    await e2e.call('delete', url, eppUser).expect(404);
     await e2e
       .call(
         'get',
@@ -144,7 +152,7 @@ describe('Regresión de flujos de prioridad media', () => {
   });
   it('editar valida fechas y reemplaza evaluaciones dentro de una transacción', async () => {
     const created = await e2e
-      .call('post', '/extinguisher-inspections', e2e.tokens.supervisor)
+      .call('post', '/extinguisher-inspections', eppUser)
       .send({ manufacturingPlantId: 1, evaluations: [evaluation()] })
       .expect(201);
     const url = '/extinguisher-inspections/' + created.body.id;
@@ -154,20 +162,20 @@ describe('Regresión de flujos de prioridad media', () => {
       '2099-01-01T00:00:00Z',
     ])
       await e2e
-        .call('patch', url, e2e.tokens.supervisor)
+        .call('patch', url, eppUser)
         .send({ evaluations: [evaluation({ maintenanceDate })] })
         .expect(400);
     await e2e
-      .call('patch', url, e2e.tokens.supervisor)
+      .call('patch', url, eppUser)
       .send({ manufacturingPlantId: 2 })
       .expect(404);
     const updated = await e2e
-      .call('patch', url, e2e.tokens.supervisor)
+      .call('patch', url, eppUser)
       .send({ evaluations: [evaluation({ location: 'Nueva ubicación' })] })
       .expect(200);
     expect(updated.body.evaluations).toHaveLength(1);
     expect(updated.body.evaluations[0].location).toBe('Nueva ubicación');
-    await e2e.call('delete', url, e2e.tokens.supervisor).expect(200);
+    await e2e.call('delete', url, eppUser).expect(200);
     await e2e.call('get', url, e2e.tokens.supervisor).expect(404);
   });
   it('las imágenes exigen sesión y planta incluso en su URL estática', async () => {
@@ -403,7 +411,9 @@ describe('Regresión de flujos de prioridad media', () => {
           token,
         )
         .send(body)
-        .expect(resource === 'calendar' ? 400 : 404);
+        // El calendario también responde 404 (antes 400 con el id de la zona
+        // ajena: confirmaba que el evento existía).
+        .expect(404);
       const list = await e2e
         .call('get', '/gemba-walk/' + resource, token)
         .expect(200);
@@ -448,7 +458,7 @@ describe('Regresión de flujos de prioridad media', () => {
   });
   it('un fallo al guardar evaluaciones revierte la creación y la edición completas', async () => {
     const created = await e2e
-      .call('post', '/extinguisher-inspections', e2e.tokens.supervisor)
+      .call('post', '/extinguisher-inspections', eppUser)
       .send({ manufacturingPlantId: 1, evaluations: [evaluation()] })
       .expect(201);
     const headers = e2e.dataSource.getRepository(ExtinguisherInspection);
@@ -464,17 +474,13 @@ describe('Regresión de flujos de prioridad media', () => {
     const log = jest.spyOn(Logger.prototype, 'error').mockImplementation();
     try {
       await e2e
-        .call('post', '/extinguisher-inspections', e2e.tokens.supervisor)
+        .call('post', '/extinguisher-inspections', eppUser)
         .send({ manufacturingPlantId: 1, evaluations: [evaluation()] })
         .expect(500);
       expect(await headers.count()).toBe(headerCount);
       expect(await rows.count()).toBe(evalCount);
       await e2e
-        .call(
-          'patch',
-          '/extinguisher-inspections/' + created.body.id,
-          e2e.tokens.supervisor,
-        )
+        .call('patch', '/extinguisher-inspections/' + created.body.id, eppUser)
         .send({ evaluations: [evaluation({ location: 'No guardar' })] })
         .expect(500);
       const original = await e2e
@@ -514,7 +520,7 @@ describe('Regresión de flujos de prioridad media', () => {
       createdBy: e2e.base.users.generalColombia,
     });
     const team = await e2e
-      .call('post', '/emergency-teams', e2e.tokens.generalColombia)
+      .call('post', '/emergency-teams', adminColombia)
       .send({
         manufacturingPlantId: 2,
         location: 'Almacén central',
@@ -531,11 +537,11 @@ describe('Regresión de flujos de prioridad media', () => {
         .call('get', '/' + resource + '/' + id, e2e.tokens.general)
         .expect(404);
       await e2e
-        .call('patch', '/' + resource + '/' + id, e2e.tokens.general)
+        .call('patch', '/' + resource + '/' + id, adminTepotzotlan)
         .send(body)
         .expect(404);
       await e2e
-        .call('delete', '/' + resource + '/' + id, e2e.tokens.general)
+        .call('delete', '/' + resource + '/' + id, adminTepotzotlan)
         .expect(404);
       const list = await e2e
         .call(
@@ -550,7 +556,7 @@ describe('Regresión de flujos de prioridad media', () => {
         .expect(200);
     }
     await e2e
-      .call('post', '/emergency-teams', e2e.tokens.general)
+      .call('post', '/emergency-teams', adminTepotzotlan)
       .send({
         manufacturingPlantId: 2,
         location: 'Almacén central',
@@ -560,7 +566,7 @@ describe('Regresión de flujos de prioridad media', () => {
       })
       .expect(404);
     const own = await e2e
-      .call('post', '/emergency-teams', e2e.tokens.general)
+      .call('post', '/emergency-teams', adminTepotzotlan)
       .send({
         manufacturingPlantId: 1,
         location: 'Almacén local',
@@ -570,7 +576,7 @@ describe('Regresión de flujos de prioridad media', () => {
       })
       .expect(201);
     await e2e
-      .call('patch', '/emergency-teams/' + own.body.id, e2e.tokens.general)
+      .call('patch', '/emergency-teams/' + own.body.id, adminTepotzotlan)
       .send({ manufacturingPlantId: 2 })
       .expect(404);
     expect(

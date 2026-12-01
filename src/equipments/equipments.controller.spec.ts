@@ -1,6 +1,6 @@
 import {
+  buildAdmin,
   buildManufacturingPlant,
-  buildUser,
   createHttpTestApp,
   type HttpTestApp,
   mockProvider,
@@ -16,7 +16,7 @@ describe('EquipmentsController (HTTP)', () => {
     http = await createHttpTestApp({
       controllers: [EquipmentsController],
       providers: [mockProvider(EquipmentsService)],
-      user: buildUser({
+      user: buildAdmin({
         manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
       }),
     });

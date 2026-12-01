@@ -7,7 +7,9 @@ import {
   Param,
   Delete,
   Query,
+  UseGuards,
 } from '@nestjs/common';
+import { AdminGuard } from '../shared/guards/admin.guard.js';
 
 import { OptionalUserPlantPipe, UserPlantPipe } from '../shared/pipes/index.js';
 import {
@@ -28,6 +30,7 @@ export class EquipmentsController {
   constructor(private readonly equipmentsService: EquipmentsService) {}
 
   @Post()
+  @UseGuards(AdminGuard)
   create(
     @Body() createEquipmentDto: CreateEquipmentDto,
     @Body('manufacturingPlantId', UserPlantPipe) manufacturingPlantId: number,
@@ -39,6 +42,7 @@ export class EquipmentsController {
   }
 
   @Post('seed')
+  @UseGuards(AdminGuard)
   seed() {
     return this.equipmentsService.seed();
   }
@@ -80,6 +84,7 @@ export class EquipmentsController {
   }
 
   @Patch(':id')
+  @UseGuards(AdminGuard)
   update(
     @Param('id') id: string,
     @Body() updateEquipmentDto: UpdateEquipmentDto,
@@ -93,6 +98,7 @@ export class EquipmentsController {
   }
 
   @Delete(':id')
+  @UseGuards(AdminGuard)
   remove(@Param('id') id: string) {
     return this.equipmentsService.remove(+id);
   }
