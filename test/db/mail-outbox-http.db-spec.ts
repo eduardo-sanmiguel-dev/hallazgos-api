@@ -115,4 +115,28 @@ describe('HTTP hallazgos with the real transactional mail outbox', () => {
     );
     expect(after).toBe(before);
   });
+  it('olvidé mi contraseña encola un solo correo por cuenta aunque se pida seguido', async () => {
+    const resetsOf = async (userId: number) =>
+      Number(
+        (
+          await app.dataSource.query(
+            `SELECT count(*) FROM email_notifications WHERE type='reset' AND user_id=$1 AND status<>'cancelled'`,
+            [userId],
+          )
+        )[0].count,
+      );
+    const ask = (email: string) =>
+      app.call('post', '/auth/forgot-password').send({ email }).expect(201);
+    const { general, supervisor } = app.base.users;
+
+    const first = await ask(general.email);
+    const second = await ask(general.email);
+    // La misma respuesta: no se nota que la segunda se omitió.
+    expect(second.body).toEqual(first.body);
+    expect(await resetsOf(general.id)).toBe(1);
+
+    // Otra cuenta no espera a la primera.
+    await ask(supervisor.email);
+    expect(await resetsOf(supervisor.id)).toBe(1);
+  });
 });

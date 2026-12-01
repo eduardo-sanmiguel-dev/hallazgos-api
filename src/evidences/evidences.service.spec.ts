@@ -54,7 +54,10 @@ import { Comment } from './entities/comments.entity.js';
 import { Evidence } from './entities/evidence.entity.js';
 import { EvidencesService } from './evidences.service.js';
 import { ImageVariantCache } from './evidence-image-variants.js';
-import { PdfRendererService } from './pdf/pdf-renderer.service.js';
+import {
+  PDF_MAX_IN_FLIGHT,
+  PdfRendererService,
+} from './pdf/pdf-renderer.service.js';
 
 /** Deja terminar las promesas que el servicio lanza sin esperar. */
 /** Ids de los destinatarios de todos los avisos enviados con `method`. */
@@ -2221,6 +2224,8 @@ describe('EvidencesService', () => {
     });
 
     describe('pdf', () => {
+      // El PDF exige planta (como la UI).
+      const ONE_PLANT = { manufacturingPlantId: 1 };
       const ended = async (res: FakeResponse) => {
         for (let i = 0; i < 500 && !res.end.mock.calls.length; i++) {
           await new Promise((resolve) => setTimeout(resolve, 10));
@@ -2229,20 +2234,66 @@ describe('EvidencesService', () => {
       };
 
       it('responde un PDF adjunto (imagen faltante: imagen por defecto)', async () => {
-        const res = await download('pdf');
+        const res = await download('pdf', ONE_PLANT);
         const body = await ended(res);
 
         expect(res.writeHead).toHaveBeenCalledWith(
           200,
           expect.objectContaining({
             'Content-Type': 'application/pdf',
-            // Mismo nombre que el Excel: sin planta, "Todas".
+            // Mismo nombre que el Excel: con la planta.
             'Content-Disposition': expect.stringMatching(
-              /filename="Hallazgos_Todas_\d{4}-\d{2}-\d{2}_\d{4}_UTC[+-]\d{2}.*\.pdf"/,
+              /filename="Hallazgos_Tepotzotl[^_]*_\d{4}-\d{2}-\d{2}_\d{4}_UTC[+-]\d{2}.*\.pdf"/,
             ),
           }),
         );
         expect(body.subarray(0, 4).toString()).toBe('%PDF');
+      });
+
+      it('sin planta responde 400 sin consultar', async () => {
+        await expect(download('pdf')).rejects.toThrow(
+          new BadRequestException('Seleccione una planta'),
+        );
+        expect(evidences.count).not.toHaveBeenCalled();
+        expect(evidences.find).not.toHaveBeenCalled();
+      });
+
+      it('con más de 500 hallazgos responde 400 sin cargarlos ni armar el PDF', async () => {
+        evidences.count.mockResolvedValue(501);
+
+        await expect(download('pdf', ONE_PLANT)).rejects.toThrow(
+          /máximo de registros para exportar en PDF es 500/,
+        );
+        expect(evidences.find).not.toHaveBeenCalled();
+        // Libera su lugar: la siguiente descarga entra.
+        evidences.count.mockResolvedValue(1);
+        await ended(await download('pdf', ONE_PLANT));
+      });
+
+      it('con una planta ajena no cuenta ni carga nada: PDF vacío', async () => {
+        const body = await ended(
+          await download('pdf', { manufacturingPlantId: otherPlant.id }),
+        );
+
+        expect(body.subarray(0, 4).toString()).toBe('%PDF');
+        expect(evidences.count).not.toHaveBeenCalled();
+      });
+
+      it('con el límite de PDF en curso alcanzado responde 429 antes de consultar', async () => {
+        const held = Array.from({ length: PDF_MAX_IN_FLIGHT }, () =>
+          pdfRenderer.admit(),
+        );
+        try {
+          await expect(download('pdf', ONE_PLANT)).rejects.toMatchObject({
+            status: 429,
+          });
+          expect(evidences.count).not.toHaveBeenCalled();
+        } finally {
+          for (const release of held) release();
+        }
+        // Al liberar, entra de nuevo; liberar dos veces no descuenta de más.
+        held[0]();
+        await ended(await download('pdf', ONE_PLANT));
       });
 
       it('se nombra como el Excel: planta, filtros extra y hora local', async () => {
@@ -2279,7 +2330,7 @@ describe('EvidencesService', () => {
           }),
         ]);
 
-        const body = await ended(await download('pdf'));
+        const body = await ended(await download('pdf', ONE_PLANT));
 
         expect(body.subarray(0, 4).toString()).toBe('%PDF');
       });
@@ -2315,7 +2366,7 @@ describe('EvidencesService', () => {
             Object.assign(listed(), { imgEvidence: name, imgSolution: name }),
           ]);
 
-          const body = await ended(await download('pdf'));
+          const body = await ended(await download('pdf', ONE_PLANT));
 
           expect(body.subarray(0, 4).toString()).toBe('%PDF');
           const [[evidenceCell, solutionCell]] = imageCells(render) as {
@@ -2333,7 +2384,7 @@ describe('EvidencesService', () => {
 
       it('sin la foto usa la imagen por defecto; si tampoco existe, texto', async () => {
         const render = jest.spyOn(pdfRenderer, 'render');
-        await ended(await download('pdf'));
+        await ended(await download('pdf', ONE_PLANT));
         const [[missing]] = imageCells(render) as { image: string }[][];
         expect(missing.image).toMatch(/^data:image\/jpeg;base64,/);
 
@@ -2341,7 +2392,7 @@ describe('EvidencesService', () => {
         // Sin public/static/images: ni la foto ni la imagen por defecto.
         const cwd = jest.spyOn(process, 'cwd').mockReturnValue(tmpdir());
         try {
-          const body = await ended(await download('pdf'));
+          const body = await ended(await download('pdf', ONE_PLANT));
           expect(body.subarray(0, 4).toString()).toBe('%PDF');
           expect(imageCells(render)).toEqual([['Sin imagen', 'Sin imagen']]);
         } finally {
@@ -2353,7 +2404,7 @@ describe('EvidencesService', () => {
       it('sin resultados también responde un PDF (antes respondía 500)', async () => {
         evidences.find.mockResolvedValue([]);
 
-        const body = await ended(await download('pdf'));
+        const body = await ended(await download('pdf', ONE_PLANT));
 
         expect(body.subarray(0, 4).toString()).toBe('%PDF');
       });

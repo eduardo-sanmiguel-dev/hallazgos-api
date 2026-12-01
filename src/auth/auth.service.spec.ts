@@ -413,6 +413,35 @@ describe('AuthService', () => {
       );
     });
 
+    it.each([null, undefined, '', '   ', 7])(
+      'sin un correo válido (%p) no consulta ni toca ninguna cuenta',
+      async (email) => {
+        // El mock, como TypeORM, ignora un email undefined y devolvería un
+        // usuario cualquiera: antes así se cancelaban sus restablecimientos.
+        await expect(service.forgotPassword(email as never)).resolves.toEqual({
+          message: FORGOT_PASSWORD_MESSAGE,
+        });
+        expect(users.findOne).not.toHaveBeenCalled();
+        expect(mail.sendForgotPassword).not.toHaveBeenCalled();
+      },
+    );
+
+    it('envía al correo guardado de la cuenta, no al texto que llegó', async () => {
+      users.findOne.mockResolvedValueOnce({
+        id: 7,
+        email: 'persona@hallazgos.test',
+        password: currentHashOf(7),
+      } as User);
+
+      await service.forgotPassword('PERSONA@hallazgos.test');
+
+      expect(mail.sendForgotPassword).toHaveBeenCalledWith(
+        'persona@hallazgos.test',
+        expect.any(String),
+        7,
+      );
+    });
+
     it('responde lo mismo si el correo no existe, sin enviar nada', async () => {
       await expect(
         service.forgotPassword('nadie@hallazgos.test'),

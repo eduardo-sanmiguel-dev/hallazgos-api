@@ -70,8 +70,21 @@ describe('image-upload', () => {
       },
     );
 
-    it('limita a un archivo de 2 MB', () => {
-      expect(options.limits).toEqual({ fileSize: 2 * 1024 * 1024, files: 1 });
+    it('limita a un archivo de 2 MB, 20 campos de texto de hasta 32 KB y 21 partes', () => {
+      expect(options.limits).toEqual({
+        fileSize: 2 * 1024 * 1024,
+        files: 1,
+        fields: 20,
+        parts: 21,
+        fieldSize: 32 * 1024,
+      });
+    });
+
+    it('cada ruta puede pedir más campos (p. ej. ICS, uno por colaborador)', () => {
+      expect(imageUploadOptions('evidence', 1020).limits).toMatchObject({
+        fields: 1020,
+        parts: 1021,
+      });
     });
   });
 

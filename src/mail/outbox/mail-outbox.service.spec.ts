@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, type EntityManager } from 'typeorm';
 import { MailerService } from '@nestjs-modules/mailer';
@@ -5,7 +6,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { MailOutboxService } from './mail-outbox.service.js';
+import {
+  MailOutboxService,
+  RESET_COOLDOWN_SECONDS,
+  RESET_HOURLY_LIMIT,
+} from './mail-outbox.service.js';
 import { MailService } from '../mail.service.js';
 import { encryptionKey, unseal } from './mail-payload.js';
 import {
@@ -180,11 +185,27 @@ describe('MailOutboxService', () => {
     ).rejects.toThrow('lock timeout');
     expect(sqlCalls('INSERT INTO email_notifications')).toHaveLength(0);
   });
+  /** Conteos de restablecimientos recientes que responde la base. */
+  const resetCounts = (recent: number, hourly: number) =>
+    query.mockImplementation(async (sql: string) =>
+      sql.includes('count(*) FILTER')
+        ? [{ recent: String(recent), hourly: String(hourly) }]
+        : [],
+    );
+
   it('serializes password requests and cancels superseded pending ones', async () => {
-    await mail.sendForgotPassword('person@test.com', 'secret-token', 7);
+    resetCounts(0, 0);
+    await expect(
+      mail.sendForgotPassword('person@test.com', 'secret-token', 7),
+    ).resolves.toBe(true);
     expect(query.mock.calls[0]).toEqual([
       expect.stringContaining('pg_advisory_xact_lock'),
       [7],
+    ]);
+    // Cuenta los de esta cuenta en la ventana de espera (300 s) y los de la hora.
+    expect(query.mock.calls[1]).toEqual([
+      expect.stringContaining('count(*) FILTER'),
+      [7, RESET_COOLDOWN_SECONDS],
     ]);
     const insert = query.mock.calls.find(([sql]) =>
       sql.includes('INSERT INTO email_notifications'),
@@ -193,6 +214,28 @@ describe('MailOutboxService', () => {
     expect(insert[1][9]).toBe(1);
     expect(insert[1][7]).not.toContain('secret-token');
   });
+  it.each([
+    ['la cuenta ya pidió uno hace menos de 5 minutos', 1, 0],
+    ['se alcanzó el límite global por hora', 0, RESET_HOURLY_LIMIT],
+  ])(
+    'no encola otro restablecimiento si %s (ni cancela el anterior)',
+    async (_case, recent, hourly) => {
+      resetCounts(recent, hourly);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await expect(
+        mail.sendForgotPassword('person@test.com', 'secret-token', 7),
+      ).resolves.toBe(false);
+
+      expect(sqlCalls('INSERT INTO email_notifications')).toHaveLength(0);
+      expect(sqlCalls("status='cancelled'")).toHaveLength(0);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/Restablecimiento omitido/),
+      );
+      warn.mockRestore();
+    },
+  );
+
   it('no duplicates a recipient within the same event (case and spaces ignored)', async () => {
     await mail.withOutbox(manager, () =>
       createFor('a@test.com', ' A@test.com '),

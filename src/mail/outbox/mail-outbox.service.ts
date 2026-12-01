@@ -1,4 +1,4 @@
-import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, type EntityManager } from 'typeorm';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -58,8 +58,18 @@ const valuesOf = (row: number) => {
         CASE WHEN coalesce((SELECT paused FROM email_provider_state WHERE account=${param(4)}),false) THEN 'blocked' ELSE 'pending' END)`;
 };
 
+/**
+ * Restablecimientos: uno por cuenta cada 5 minutos (más que los 4 que vive
+ * el correo en la cola) y 60 por hora entre todas las cuentas. El remitente
+ * manda ~1200 correos por hora: los restablecimientos, que van primero, ya
+ * no pueden ocupar más del 5 % y dejar sin turno a los avisos de hallazgos.
+ */
+export const RESET_COOLDOWN_SECONDS = 300;
+export const RESET_HOURLY_LIMIT = 60;
+
 @Injectable()
 export class MailOutboxService implements OnModuleInit {
+  private readonly logger = new Logger(MailOutboxService.name);
   private readonly context = new AsyncLocalStorage<Capture>();
   constructor(
     private readonly db: DataSource,
@@ -141,11 +151,35 @@ export class MailOutboxService implements OnModuleInit {
       );
     }
   }
-  async reset(work: () => Promise<void>, userId?: number): Promise<void> {
-    await this.db.transaction(async (manager) => {
+  /**
+   * Encola el correo de restablecimiento, salvo que la cuenta ya haya pedido
+   * uno en los últimos RESET_COOLDOWN_SECONDS o que en la última hora se
+   * hayan pedido RESET_HOURLY_LIMIT entre todas las cuentas. Antes solo se
+   * limitaba por IP: con varias IP se podía llenar el buzón de una persona
+   * y, como los restablecimientos van primero en la cola, retrasar todos los
+   * avisos de hallazgos. Devuelve si lo encoló (quien llama responde lo
+   * mismo en ambos casos: no delata la cuenta).
+   */
+  async reset(work: () => Promise<void>, userId?: number): Promise<boolean> {
+    return this.db.transaction(async (manager) => {
       if (userId) {
         // Serialize requests for the same user before cancelling old pending requests.
         await manager.query('SELECT pg_advisory_xact_lock(721, $1)', [userId]);
+        const [{ recent, hourly }] = await manager.query(
+          `SELECT count(*) FILTER (WHERE user_id=$1 AND created_at > now() - make_interval(secs => $2)) AS recent,
+          count(*) AS hourly
+          FROM email_notifications
+          WHERE type='reset' AND status<>'cancelled' AND created_at > now() - interval '1 hour'`,
+          [userId, RESET_COOLDOWN_SECONDS],
+        );
+        if (Number(recent) > 0 || Number(hourly) >= RESET_HOURLY_LIMIT) {
+          this.logger.warn(
+            Number(recent) > 0
+              ? `Restablecimiento omitido: el usuario ${userId} ya pidió uno hace menos de ${RESET_COOLDOWN_SECONDS / 60} minutos`
+              : `Restablecimiento omitido: se alcanzó el límite de ${RESET_HOURLY_LIMIT} por hora`,
+          );
+          return false;
+        }
         await manager.query(
           `UPDATE email_notifications SET status='cancelled',payload=NULL,updated_at=now()
           WHERE type='reset' AND user_id=$1 AND status IN ('pending','retry_wait','blocked')`,
@@ -153,6 +187,7 @@ export class MailOutboxService implements OnModuleInit {
         );
       }
       await this.capture(manager, work, 'reset', userId);
+      return true;
     });
   }
   /**

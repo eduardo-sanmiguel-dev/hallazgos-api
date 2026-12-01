@@ -174,9 +174,7 @@ describe('ApiExceptionFilter', () => {
       'Multipart: Boundary not found',
       'Unexpected file field - foto',
       'Too many files',
-      'Too many parts',
       'Field name missing',
-      'Field value too long - descripcion',
     ])(
       'otro error de la subida ("%s"): mensaje genérico en español',
       (text) => {
@@ -184,6 +182,22 @@ describe('ApiExceptionFilter', () => {
 
         expect(body.message).toBe(
           'No se pudo recibir la foto. Revisa que sea un solo archivo e intenta de nuevo.',
+        );
+      },
+    );
+
+    it.each([
+      'Too many fields',
+      'Too many parts',
+      'Field value too long - descripcion',
+    ])(
+      'formulario con demasiados campos o texto ("%s"): lo dice en español',
+      (text) => {
+        const { status, body } = respond(new BadRequestException(text));
+
+        expect(status).toBe(400);
+        expect(body.message).toBe(
+          'El formulario trae demasiados datos o un texto demasiado largo. Revisa la descripción e intenta de nuevo.',
         );
       },
     );

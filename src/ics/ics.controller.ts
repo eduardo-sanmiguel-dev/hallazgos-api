@@ -23,6 +23,12 @@ import { IcsService } from './ics.service.js';
 import { withDefaultPage } from '../shared/dto/pagination.decorators.js';
 import { TracedFileInterceptor } from '../shared/interceptors/traced-file.interceptor.js';
 
+/**
+ * Cada colaborador va en su campo (employeesIds[n]): hasta 1000 (el límite de
+ * índice que pone Nest) más los demás campos del formulario.
+ */
+const ICS_MAX_FIELDS = 1020;
+
 // Archivo subido como `Express.Multer.File | undefined`: puede faltar y, con
 // la unión, los metadatos del decorador emiten Object directo (sin una
 // condición sobre el global Express, que no existe en ejecución).
@@ -34,7 +40,10 @@ export class IcsController {
   @UseGuards(AdminGuard)
   @Idempotent()
   @UseInterceptors(
-    TracedFileInterceptor('file', imageUploadOptions('evidence')),
+    TracedFileInterceptor(
+      'file',
+      imageUploadOptions('evidence', ICS_MAX_FIELDS),
+    ),
   )
   create(
     @Body() createIcsDto: CreateIcsDto,

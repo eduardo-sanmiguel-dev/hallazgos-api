@@ -110,6 +110,28 @@ describe('E2E: hallazgos', () => {
       expect(readdirSync(IMAGES_DIR)).toHaveLength(filesBefore);
     });
 
+    it('demasiados campos o un texto de más de 32 KB responden 400 sin crear ni dejar la foto', async () => {
+      const before = await e2e.dataSource.getRepository(Evidence).count();
+      const filesBefore = readdirSync(IMAGES_DIR).length;
+      const extra = Object.fromEntries(
+        Array.from({ length: 25 }, (_, i) => [`extra${i}`, 'x']),
+      );
+
+      for (const body of [
+        { ...fields(), ...extra },
+        { ...fields(), description: 'x'.repeat(33 * 1024) },
+      ]) {
+        await e2e
+          .call('post', '/evidences', e2e.tokens.general)
+          .field(body)
+          .attach('file', PNG, 'evidencia.png')
+          .expect(400, /demasiados datos o un texto demasiado largo/);
+      }
+
+      expect(await e2e.dataSource.getRepository(Evidence).count()).toBe(before);
+      expect(readdirSync(IMAGES_DIR)).toHaveLength(filesBefore);
+    });
+
     it('sin evidencia en una condición insegura responde 400 sin crear', async () => {
       const before = await e2e.dataSource.getRepository(Evidence).count();
 
@@ -751,19 +773,25 @@ describe('E2E: hallazgos', () => {
       expect(own.byField['Lugar']).toBe(e2e.base.zone.name);
     });
 
+    // El PDF exige planta (como la UI).
+    const pdfUrl = () =>
+      `/evidences/download/pdf?manufacturingPlantId=${e2e.base.plants.tepotzotlan.id}&timeZone=America/Mexico_City`;
+
+    it('el PDF sin planta responde 400', async () => {
+      await e2e
+        .call('get', '/evidences/download/pdf', e2e.tokens.general)
+        .expect(400, /Seleccione una planta/);
+    });
+
     it('el PDF incluye las fotos de los hallazgos (no la de "imagen no encontrada")', async () => {
       const res = await e2e
-        .call(
-          'get',
-          '/evidences/download/pdf?timeZone=America/Mexico_City',
-          e2e.tokens.general,
-        )
+        .call('get', pdfUrl(), e2e.tokens.general)
         .buffer(true)
         .parse(binaryParser)
         .expect(200);
 
       expect(res.headers['content-disposition']).toMatch(
-        /filename="Hallazgos_Todas_.*\.pdf"/,
+        /filename="Hallazgos_Tepotzotl[^_]*_.*\.pdf"/,
       );
       const pdf = (res.body as Buffer).toString('latin1');
       // Las fotos subidas en estas pruebas son PNG de 1x1; la de "imagen no
@@ -786,11 +814,7 @@ describe('E2E: hallazgos', () => {
       await repository.update(evidence.id, { imgEvidence: name });
       try {
         const res = await e2e
-          .call(
-            'get',
-            '/evidences/download/pdf?timeZone=America/Mexico_City',
-            e2e.tokens.general,
-          )
+          .call('get', pdfUrl(), e2e.tokens.general)
           .buffer(true)
           .parse(binaryParser)
           .expect(200);

@@ -99,6 +99,9 @@ const MISSING_EVIDENCE_MESSAGE =
 
 // Excel de hallazgos: período máximo por descarga y formato de las fechas.
 const EXPORT_MAX_MONTHS = 12;
+
+/** Registros como máximo por PDF (~150 MB con miniaturas en 500). */
+const PDF_MAX_ROWS = 500;
 const EXCEL_DATE_FORMAT = 'yyyy-mm-dd hh:mm:ss';
 
 /** Fila del Excel tal como la devuelve la consulta (nombres ya resueltos). */
@@ -1289,6 +1292,39 @@ export class EvidencesService {
       limit: undefined,
     };
     if (type === 'xlsx') return this.downloadExcel(exportQuery, res);
+
+    // Lugar reservado antes de consultar y hacer miniaturas: con el límite
+    // de PDF en curso alcanzado responde 429 sin hacer nada.
+    const release = this.pdfRenderer.admit();
+    try {
+      await this.downloadPdf(queryEvidenceDto, exportQuery, res);
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * PDF de hallazgos: una planta y como máximo PDF_MAX_ROWS registros (lo
+   * mismo que ya pedía la UI; antes la API no lo revisaba y armaba el PDF de
+   * todo lo que hubiera).
+   */
+  private async downloadPdf(
+    queryEvidenceDto: QueryEvidenceDto,
+    exportQuery: QueryEvidenceDto,
+    res: Response,
+  ): Promise<void> {
+    if (!queryEvidenceDto.manufacturingPlantId) {
+      throw new BadRequestException('Seleccione una planta');
+    }
+    const options = this.buildFindOptions(exportQuery);
+    const total = options
+      ? await this.evidenceRepository.count({ where: options.where })
+      : 0;
+    if (total > PDF_MAX_ROWS) {
+      throw new BadRequestException(
+        `El número máximo de registros para exportar en PDF es ${PDF_MAX_ROWS}. Acota los filtros o descarga el Excel.`,
+      );
+    }
 
     const datos = (await this.findAll(exportQuery)) as Evidence[];
 

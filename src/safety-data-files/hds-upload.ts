@@ -38,7 +38,8 @@ export const hdsUploadOptions = (): MulterOptions => ({
       callback(null, `${randomUUID()}.pdf`);
     },
   }),
-  limits: { fileSize: HDS_MAX_SIZE, files: 1 },
+  // Solo el PDF: ningún campo de texto.
+  limits: { fileSize: HDS_MAX_SIZE, files: 1, fields: 0, parts: 1 },
   fileFilter(_req, file, callback) {
     if (extname(file.originalname).toLowerCase() !== '.pdf') {
       return callback(new BadRequestException(INVALID_PDF_MESSAGE), false);

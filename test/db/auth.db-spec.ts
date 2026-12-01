@@ -193,6 +193,19 @@ describe('E2E: auth', () => {
       expect(existing.body).toEqual(missing.body);
       expect(e2e.mail.sendForgotPassword).toHaveBeenCalledTimes(1);
     });
+
+    // Tres peticiones: con las dos de arriba son las 5 por minuto que
+    // permite el endpoint por IP.
+    it.each([{}, { email: null }, { email: 'no-es-un-correo' }])(
+      'forgot-password con %p responde 400 y no toca ninguna cuenta',
+      async (body) => {
+        e2e.mail.sendForgotPassword.mockClear();
+
+        await e2e.call('post', '/auth/forgot-password').send(body).expect(400);
+
+        expect(e2e.mail.sendForgotPassword).not.toHaveBeenCalled();
+      },
+    );
   });
 
   // Al final del archivo: revoca las sesiones de "general.co" (nadie más de

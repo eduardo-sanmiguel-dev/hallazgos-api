@@ -26,6 +26,15 @@ export const MAX_IMAGE_PIXELS = 40_000_000;
 const TOO_LARGE_IMAGE_MESSAGE =
   'La imagen tiene demasiados píxeles (máximo 40 megapíxeles). Usa una foto de menor resolución.';
 
+/**
+ * Texto por campo (descripciones). Sin límite, busboy acepta 1 MB por campo
+ * y campos sin fin, y multer los junta en memoria antes de validar el DTO.
+ */
+const MAX_FIELD_SIZE = 32 * 1024; // 32 KB
+
+/** Campos de texto por subida: los formularios con foto mandan menos de 20. */
+const MAX_FIELDS = 20;
+
 // Mismos tipos que ya sube la UI: jpg/jpeg, png y webp.
 const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
 
@@ -36,7 +45,10 @@ const INVALID_IMAGE_MESSAGE = 'Solo se permiten imágenes JPG, PNG o WEBP';
  * servidor (uuid + sufijo + extensión): antes se usaba el que mandaba el
  * cliente y un nombre repetido sobrescribía la imagen de otro registro.
  */
-export const imageUploadOptions = (suffix: string): MulterOptions => ({
+export const imageUploadOptions = (
+  suffix: string,
+  maxFields = MAX_FIELDS,
+): MulterOptions => ({
   storage: diskStorage({
     destination: EVIDENCE_IMAGES_DIR,
     filename(_req, file, callback) {
@@ -44,7 +56,14 @@ export const imageUploadOptions = (suffix: string): MulterOptions => ({
       callback(null, `${randomUUID()}-${suffix}${extension}`);
     },
   }),
-  limits: { fileSize: MAX_IMAGE_SIZE, files: 1 },
+  limits: {
+    fileSize: MAX_IMAGE_SIZE,
+    files: 1,
+    fields: maxFields,
+    // Los campos más la foto.
+    parts: maxFields + 1,
+    fieldSize: MAX_FIELD_SIZE,
+  },
   fileFilter(_req, file, callback) {
     const extension = extname(file.originalname).toLowerCase();
 

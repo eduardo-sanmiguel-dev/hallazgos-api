@@ -180,6 +180,12 @@ export class AuthService {
   async forgotPassword(email: string): Promise<{
     message: string;
   }> {
+    // Sin correo no se consulta: TypeORM ignora una condición null o
+    // undefined y devolvería un usuario activo cualquiera.
+    if (typeof email !== 'string' || !email.trim()) {
+      return { message: FORGOT_PASSWORD_MESSAGE };
+    }
+
     const user = await this.userRepository.findOne({
       where: { email, isActive: true },
       select: { id: true, email: true, password: true },
@@ -190,14 +196,16 @@ export class AuthService {
 
     const token = this.jwtService.createResetToken(user.id, user.password);
 
-    if (this.environment === ENV_DEVELOPMENT) {
-      email = 'eduardo-266@hotmail.com';
-    }
+    // Al correo guardado de la cuenta, no al texto que llegó en la petición.
+    const recipient =
+      this.environment === ENV_DEVELOPMENT
+        ? 'eduardo-266@hotmail.com'
+        : user.email;
 
     // Un fallo del correo tampoco cambia la respuesta (delataría la cuenta);
     // queda en el log.
     await this.mailService
-      .sendForgotPassword(email, token, user.id)
+      .sendForgotPassword(recipient, token, user.id)
       .catch((error) => {
         this.logger.error(
           `No se pudo enviar el correo de recuperación al usuario ${user.id}: ${error?.message}`,

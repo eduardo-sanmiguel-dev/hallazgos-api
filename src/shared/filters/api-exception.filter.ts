@@ -75,6 +75,11 @@ const PHOTO_TOO_LARGE = 'La foto pesa más de 2 MB.';
 const UPLOAD_INTERRUPTED_ERROR = /^Multipart: Unexpected end of (form|file)$/;
 const UPLOAD_INTERRUPTED =
   'La subida de la foto se interrumpió. Intenta de nuevo.';
+// Demasiados campos o un texto demasiado largo en un formulario con foto.
+const FORM_TOO_LARGE_ERROR =
+  /^(Too many (parts|fields)|Field value too long)\b/;
+const FORM_TOO_LARGE =
+  'El formulario trae demasiados datos o un texto demasiado largo. Revisa la descripción e intenta de nuevo.';
 // Los demás (partes de más, campo inesperado, cabecera mal formada…); multer
 // agrega " - campo" al final.
 const UPLOAD_ERROR =
@@ -140,6 +145,8 @@ const describeHttpException = (exception: HttpException): Described => {
     rawMessage === 'File too large'
   ) {
     message = PHOTO_TOO_LARGE;
+  } else if (FORM_TOO_LARGE_ERROR.test(rawMessage)) {
+    message = FORM_TOO_LARGE;
   } else if (UPLOAD_INTERRUPTED_ERROR.test(rawMessage)) {
     message = UPLOAD_INTERRUPTED;
   } else if (UPLOAD_ERROR.test(rawMessage)) {

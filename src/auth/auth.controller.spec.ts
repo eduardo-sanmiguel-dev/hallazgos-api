@@ -107,7 +107,7 @@ describe('AuthController', () => {
     auth.checkTokenRestorePassword.mockResolvedValue({ message: 'ok' });
 
     await expect(
-      controller.forgotPassword('persona@hallazgos.test'),
+      controller.forgotPassword({ email: 'persona@hallazgos.test' }),
     ).resolves.toEqual({
       message: 'enviado',
     });

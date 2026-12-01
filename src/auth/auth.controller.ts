@@ -7,6 +7,7 @@ import type { Response } from 'express';
 import { AuthService } from './auth.service.js';
 import { LoginAuthDto } from './dto/login-auth.dto.js';
 import { RestorePasswordDto } from './dto/restore-password.dto.js';
+import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 
 // Límite por IP en los endpoints públicos que reciben credenciales o
 // correos: frena fuerza bruta y abuso del envío de correos.
@@ -48,7 +49,7 @@ export class AuthController {
   @Post('/forgot-password')
   @UseGuards(ThrottlerGuard)
   @Throttle(EMAIL_LIMIT)
-  async forgotPassword(@Body('email') email: string) {
+  async forgotPassword(@Body() { email }: ForgotPasswordDto) {
     return this.authService.forgotPassword(email);
   }
 
