@@ -30,6 +30,10 @@ describe('E2E: auth', () => {
       expect(res.headers['set-cookie'][0]).toMatch(/^token=.+HttpOnly/i);
       // Anti-CSRF: no viaja en nada que empiece en otro sitio.
       expect(res.headers['set-cookie'][0]).toMatch(/SameSite=Strict/i);
+      // Solo del host del API (sin Domain). En desarrollo no hay cookie
+      // anterior que borrar (ver AuthService.clearLegacyCookies).
+      expect(res.headers['set-cookie']).toHaveLength(1);
+      expect(res.headers['set-cookie'][0]).not.toMatch(/Domain=/i);
     });
 
     it.each([
@@ -83,6 +87,9 @@ describe('E2E: auth', () => {
           .expect(201);
 
         expect(String(res.headers['set-cookie'])).toMatch(/token=;.*Max-Age=0/);
+        expect(res.headers['set-cookie']).toEqual([
+          expect.not.stringMatching(/Domain=/i),
+        ]);
       },
     );
 

@@ -4,6 +4,8 @@ import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 
 const COOKIE = 'token=abc.def.ghi; Max-Age=2592000; Path=/; HttpOnly';
+// Borra la cookie anterior (con Domain) en cada inicio y cierre de sesión.
+const LEGACY = 'token=; Max-Age=0; Domain=comportarte.com; Path=/';
 
 const fakeResponse = () => {
   const response = {
@@ -38,7 +40,7 @@ describe('AuthController', () => {
   ] as const)(
     '%s pone la cookie y devuelve el token en el cuerpo',
     async (method, serviceMethod) => {
-      auth[serviceMethod].mockResolvedValue(COOKIE);
+      auth[serviceMethod].mockResolvedValue([LEGACY, COOKIE]);
       const response = fakeResponse();
 
       const body = await controller[method](
@@ -46,7 +48,10 @@ describe('AuthController', () => {
         response,
       );
 
-      expect(response.setHeader).toHaveBeenCalledWith('Set-Cookie', COOKIE);
+      expect(response.setHeader).toHaveBeenCalledWith('Set-Cookie', [
+        LEGACY,
+        COOKIE,
+      ]);
       expect(body).toEqual({
         message: 'Inicio de sesión correctamente.',
         token: 'abc.def.ghi',
@@ -57,7 +62,7 @@ describe('AuthController', () => {
   it.each(['login', 'loginRestorePassword'] as const)(
     '%s devuelve token vacío si la cookie no trae token',
     async (method) => {
-      auth[method].mockResolvedValue('otra=1; Path=/');
+      auth[method].mockResolvedValue([LEGACY, 'otra=1; Path=/']);
       const response = fakeResponse();
 
       const body = await controller[method](
@@ -73,29 +78,29 @@ describe('AuthController', () => {
   );
 
   it('logout pone la cookie vacía', async () => {
-    auth.logout.mockResolvedValue('token=; Max-Age=0; Path=/');
+    auth.logout.mockResolvedValue(['token=; Max-Age=0; Path=/', LEGACY]);
     const response = fakeResponse();
 
     const body = await controller.logout(response);
 
-    expect(response.setHeader).toHaveBeenCalledWith(
-      'Set-Cookie',
+    expect(response.setHeader).toHaveBeenCalledWith('Set-Cookie', [
       'token=; Max-Age=0; Path=/',
-    );
+      LEGACY,
+    ]);
     expect(body).toEqual({ message: 'Sesión cerrada correctamente.' });
   });
 
   it('logoutAll cierra todas las sesiones y pone la cookie vacía', async () => {
-    auth.logoutAll.mockResolvedValue('token=; Max-Age=0; Path=/');
+    auth.logoutAll.mockResolvedValue(['token=; Max-Age=0; Path=/', LEGACY]);
     const response = fakeResponse();
 
     const body = await controller.logoutAll(response);
 
     expect(auth.logoutAll).toHaveBeenCalledTimes(1);
-    expect(response.setHeader).toHaveBeenCalledWith(
-      'Set-Cookie',
+    expect(response.setHeader).toHaveBeenCalledWith('Set-Cookie', [
       'token=; Max-Age=0; Path=/',
-    );
+      LEGACY,
+    ]);
     expect(body).toEqual({
       message: 'Sesión cerrada en todos los dispositivos.',
     });

@@ -22,10 +22,11 @@ export class AuthController {
   @UseGuards(ThrottlerGuard)
   @Throttle(LOGIN_LIMIT)
   async login(@Body() loginAuthDto: LoginAuthDto, @Res() response: Response) {
-    const serializedCookie = await this.authService.login(loginAuthDto);
-    const token = parseCookie(serializedCookie).token || '';
+    const cookies = await this.authService.login(loginAuthDto);
+    // La cookie de sesión es la última (antes puede ir la que borra la anterior).
+    const token = parseCookie(cookies[cookies.length - 1]).token || '';
 
-    response.setHeader('Set-Cookie', serializedCookie);
+    response.setHeader('Set-Cookie', cookies);
 
     return response.json({ message: 'Inicio de sesión correctamente.', token });
   }
@@ -37,11 +38,11 @@ export class AuthController {
     @Body() restorePasswordDto: RestorePasswordDto,
     @Res() response: Response,
   ) {
-    const serializedCookie =
+    const cookies =
       await this.authService.loginRestorePassword(restorePasswordDto);
-    const token = parseCookie(serializedCookie).token || '';
+    const token = parseCookie(cookies[cookies.length - 1]).token || '';
 
-    response.setHeader('Set-Cookie', serializedCookie);
+    response.setHeader('Set-Cookie', cookies);
 
     return response.json({ message: 'Inicio de sesión correctamente.', token });
   }

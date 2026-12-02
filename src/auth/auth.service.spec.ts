@@ -112,8 +112,12 @@ describe('AuthService', () => {
   });
 
   describe('login', () => {
-    const login = (email: string, password: string) =>
+    // La cookie de sesión va al final; antes, en producción, la que borra la
+    // anterior (con Domain).
+    const loginCookies = (email: string, password: string) =>
       service.login({ email, password });
+    const login = async (email: string, password: string) =>
+      (await loginCookies(email, password)).at(-1);
 
     it('devuelve una cookie con un token de sesión del usuario', async () => {
       const cookie = await login('persona@hallazgos.test', 'Clave-correcta-1');
@@ -137,21 +141,34 @@ describe('AuthService', () => {
       expect(cookie).toContain(`Max-Age=${THIRTY_DAYS_SECONDS};`);
     });
 
-    it('en producción la cookie es segura, SameSite=Strict (anti-CSRF) y del dominio comportarte.com', async () => {
+    it('en producción la cookie es segura, SameSite=Strict (anti-CSRF) y solo del host del API', async () => {
       const cookie = await login('persona@hallazgos.test', 'Clave-correcta-1');
 
       expect(cookie).toContain('HttpOnly');
       expect(cookie).toContain('Secure');
       expect(cookie).toContain('SameSite=Strict');
-      expect(cookie).toContain('Domain=comportarte.com');
+      // Sin Domain: no viaja a otros subdominios (logs.comportarte.com...).
+      expect(cookie).not.toContain('Domain=');
       expect(cookie).toContain('Path=/');
       // Texto exacto (atributos y orden): el front depende de esta cookie.
       expect(cookie.replace(/^token=[^;]+/, 'token=<jwt>')).toBe(
-        'token=<jwt>; Max-Age=2592000; Domain=comportarte.com; Path=/; HttpOnly; Secure; SameSite=Strict',
+        'token=<jwt>; Max-Age=2592000; Path=/; HttpOnly; Secure; SameSite=Strict',
       );
     });
 
-    it('en desarrollo la cookie no es segura y es de localhost', async () => {
+    it('al iniciar sesión borra la cookie anterior con Domain=comportarte.com', async () => {
+      const cookies = await loginCookies(
+        'persona@hallazgos.test',
+        'Clave-correcta-1',
+      );
+
+      expect(cookies).toHaveLength(2);
+      expect(cookies[0]).toBe(
+        'token=; Max-Age=0; Domain=comportarte.com; Path=/; HttpOnly; Secure; SameSite=Strict',
+      );
+    });
+
+    it('en desarrollo la cookie no es segura y es solo del host', async () => {
       await setup(ENV_DEVELOPMENT);
 
       const cookie = await login('persona@hallazgos.test', 'Clave-correcta-1');
@@ -159,10 +176,15 @@ describe('AuthService', () => {
       expect(cookie).toContain('HttpOnly');
       expect(cookie).not.toContain('Secure');
       expect(cookie).toContain('SameSite=Strict');
-      expect(cookie).toContain('Domain=localhost');
+      expect(cookie).not.toContain('Domain=');
       expect(cookie.replace(/^token=[^;]+/, 'token=<jwt>')).toBe(
-        'token=<jwt>; Max-Age=2592000; Domain=localhost; Path=/; HttpOnly; SameSite=Strict',
+        'token=<jwt>; Max-Age=2592000; Path=/; HttpOnly; SameSite=Strict',
       );
+      // En desarrollo no se borra una anterior: con Domain=localhost el
+      // navegador la reemplaza sola (borrarla borraría también la nueva).
+      expect(
+        await loginCookies('persona@hallazgos.test', 'Clave-correcta-1'),
+      ).toHaveLength(1);
     });
 
     it('responde el mismo 401 si el correo no existe que si la contraseña es incorrecta', async () => {
@@ -214,12 +236,14 @@ describe('AuthService', () => {
   describe('loginRestorePassword', () => {
     const resetTokenFor = (id: number) =>
       jwtService.createResetToken(id, currentHashOf(id));
-    const restore = (token: string, email = 'persona@hallazgos.test') =>
-      service.loginRestorePassword({
-        email,
-        password: 'Nueva-clave-2',
-        token,
-      });
+    const restore = async (token: string, email = 'persona@hallazgos.test') =>
+      (
+        await service.loginRestorePassword({
+          email,
+          password: 'Nueva-clave-2',
+          token,
+        })
+      ).at(-1);
 
     it('con el token del correo guarda la nueva contraseña (hasheada) e inicia sesión', async () => {
       const cookie = await restore(resetTokenFor(7));
@@ -355,14 +379,14 @@ describe('AuthService', () => {
   });
 
   describe('logout', () => {
-    it('devuelve la cookie vacía y vencida, con las mismas opciones', async () => {
-      const cookie = await service.logout();
+    it('borra la cookie (vacía y vencida) y también la anterior con Domain', async () => {
+      const [cookie, legacy] = await service.logout();
 
       expect(tokenFromCookie(cookie)).toBe('');
-      expect(cookie).toContain('Max-Age=0');
-      expect(cookie).toContain('Domain=comportarte.com');
-      expect(cookie).toContain('HttpOnly');
       expect(cookie).toBe(
+        'token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict',
+      );
+      expect(legacy).toBe(
         'token=; Max-Age=0; Domain=comportarte.com; Path=/; HttpOnly; Secure; SameSite=Strict',
       );
     });
@@ -379,9 +403,10 @@ describe('AuthService', () => {
       expect(isCurrentSession(previous, table[0])).toBe(false);
       // No toca a otros usuarios.
       expect(table[1].tokenVersion ?? 0).toBe(0);
-      expect(cookie).toBe(
+      expect(cookie).toEqual([
+        'token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict',
         'token=; Max-Age=0; Domain=comportarte.com; Path=/; HttpOnly; Secure; SameSite=Strict',
-      );
+      ]);
     });
   });
 

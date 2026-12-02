@@ -63,18 +63,49 @@ export class AuthService {
       // OriginMiddleware.
       sameSite: 'strict',
       path: '/',
-      domain:
-        this.environment === ENV_PRODUCTION ? 'comportarte.com' : 'localhost',
+      // Sin Domain: el navegador la manda solo al host del API
+      // (api.comportarte.com). Antes llevaba Domain=comportarte.com y viajaba a
+      // todos los subdominios (también a logs.comportarte.com con la telemetría).
     } as const;
   }
 
-  private sessionCookie(userId: number, tokenVersion: number): string {
-    return stringifySetCookie({
-      name: this.nameCookie,
-      value: this.jwtService.create(userId, tokenVersion),
-      ...this.optsSerialize,
-      maxAge: SESSION_COOKIE_MAX_AGE,
-    });
+  /**
+   * Borra la cookie anterior de producción (Domain=comportarte.com). Mientras
+   * exista un navegador con ella (dura hasta 30 días), cada inicio y cierre de
+   * sesión la elimina; si no, al cerrar sesión se borraría solo la nueva y la
+   * anterior seguiría abriendo la sesión. En desarrollo no se emite: el
+   * navegador trata Domain=localhost como la cookie del host y la nueva la
+   * reemplaza sola (borrarla ahí también borraría la nueva).
+   * TODO(2027-01-15): quitar cuando ya no quede ninguna (30 días tras el deploy).
+   */
+  private get clearLegacyCookies(): string[] {
+    if (this.environment !== ENV_PRODUCTION) return [];
+    return [
+      stringifySetCookie({
+        name: this.nameCookie,
+        value: '',
+        ...this.optsSerialize,
+        domain: 'comportarte.com',
+        maxAge: 0,
+      }),
+    ];
+  }
+
+  /**
+   * Primero se borra la anterior y al final va la cookie de sesión nueva: si
+   * el navegador las considerara la misma, gana la nueva. El controller lee el
+   * token de la última.
+   */
+  private sessionCookie(userId: number, tokenVersion: number): string[] {
+    return [
+      ...this.clearLegacyCookies,
+      stringifySetCookie({
+        name: this.nameCookie,
+        value: this.jwtService.create(userId, tokenVersion),
+        ...this.optsSerialize,
+        maxAge: SESSION_COOKIE_MAX_AGE,
+      }),
+    ];
   }
 
   private findActiveUser(where: { email?: string; id?: number }) {
@@ -85,7 +116,7 @@ export class AuthService {
     });
   }
 
-  async login(loginAuthDto: LoginAuthDto): Promise<string> {
+  async login(loginAuthDto: LoginAuthDto): Promise<string[]> {
     const { email, password } = loginAuthDto;
 
     const user = await this.findActiveUser({ email });
@@ -119,7 +150,7 @@ export class AuthService {
    */
   async loginRestorePassword(
     restorePasswordDto: RestorePasswordDto,
-  ): Promise<string> {
+  ): Promise<string[]> {
     const { email, password, token } = restorePasswordDto;
 
     const user = await this.userFromResetToken(token);
@@ -150,14 +181,17 @@ export class AuthService {
     return this.sessionCookie(user.id, nextTokenVersion);
   }
 
-  async logout(): Promise<string> {
-    // Se borra la cookie (valor vacío y maxAge 0).
-    return stringifySetCookie({
-      name: this.nameCookie,
-      value: '',
-      ...this.optsSerialize,
-      maxAge: 0,
-    });
+  async logout(): Promise<string[]> {
+    // Se borra la cookie (valor vacío y maxAge 0), también la anterior.
+    return [
+      stringifySetCookie({
+        name: this.nameCookie,
+        value: '',
+        ...this.optsSerialize,
+        maxAge: 0,
+      }),
+      ...this.clearLegacyCookies,
+    ];
   }
 
   /**
@@ -165,7 +199,7 @@ export class AuthService {
    * versión de sesión, así que todos sus tokens (incluido el de esta
    * petición) dejan de servir. Devuelve la cookie vacía, como logout.
    */
-  async logoutAll(): Promise<string> {
+  async logoutAll(): Promise<string[]> {
     const userId = this.requestContext.userId;
     await this.userRepository.update(
       { id: userId },
