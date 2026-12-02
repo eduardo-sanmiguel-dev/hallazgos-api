@@ -46,6 +46,7 @@ const controllers: Type<unknown>[] = [
   require('./emergency-teams/emergency-teams.controller.js')
     .EmergencyTeamsController,
   require('./ics/ics.controller.js').IcsController,
+  require('./ciaels/ciaels.controller.js').CiaelsController,
 ];
 
 /** Administrador o correo de EPP_USER_EMAILS (ver EppAccessGuard). */

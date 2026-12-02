@@ -127,6 +127,42 @@ describe('DeploymentUpdatesService (WebSocket y archivo reales)', () => {
     expect(error.message).toContain('401');
   });
 
+  it.each(['https://comportarte.com/', 'https://comportarte.com/app'])(
+    'acepta la UI aunque FRONTEND_URL traiga ruta o "/" final (%s)',
+    async (frontendUrl) => {
+      service.onModuleDestroy();
+      service = new DeploymentUpdatesService(
+        new ConfigService({
+          UI_VERSION_FILE: file,
+          API_VERSION_FILE: apiFile,
+          frontendUrl,
+        }),
+      );
+      await publish('build-slash');
+      await start();
+      expect((await nextMessage(connect())).version).toBe('build-slash');
+    },
+  );
+
+  it.each([undefined, 'no es url'])(
+    'sin FRONTEND_URL válida rechaza toda conexión (%s)',
+    async (frontendUrl) => {
+      service.onModuleDestroy();
+      service = new DeploymentUpdatesService(
+        new ConfigService({
+          UI_VERSION_FILE: file,
+          API_VERSION_FILE: apiFile,
+          frontendUrl,
+        }),
+      );
+      await start();
+      const client = new WebSocket(url);
+      clients.push(client);
+      const [error] = await once(client, 'error');
+      expect(error.message).toContain('401');
+    },
+  );
+
   it('no permite que el navegador publique versiones', async () => {
     await start();
     const client = connect();

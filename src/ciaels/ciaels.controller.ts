@@ -11,6 +11,7 @@ import {
   Query,
   Res,
   Logger,
+  UseGuards,
 } from '@nestjs/common';
 
 import XlsxPopulate from 'xlsx-populate';
@@ -28,7 +29,11 @@ import {
 } from './dto/index.js';
 import { CiaelsService } from './ciaels.service.js';
 import { withDefaultPage } from '../shared/dto/pagination.decorators.js';
+import { AdminGuard } from '../shared/guards/admin.guard.js';
 
+// Solo administradores: es lo que muestra la UI y los registros llevan datos
+// de salud (diagnóstico CIE, fecha de nacimiento).
+@UseGuards(AdminGuard)
 @Controller('ciaels')
 export class CiaelsController {
   private readonly logger = new Logger(CiaelsController.name);

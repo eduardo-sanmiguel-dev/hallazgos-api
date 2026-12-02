@@ -4,6 +4,8 @@ import XlsxPopulate from 'xlsx-populate';
 
 import {
   binaryParser,
+  buildAdmin,
+  buildSupervisor,
   buildUser,
   createHttpTestApp,
   type HttpTestApp,
@@ -61,14 +63,37 @@ describe('CiaelsController (HTTP)', () => {
     http = await createHttpTestApp({
       controllers: [CiaelsController],
       providers: [mockProvider(CiaelsService)],
-      user: buildUser(),
+      user: buildAdmin(),
     });
     service = http.get(CiaelsService);
   });
 
   afterAll(() => http.close());
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    http.setUser(buildAdmin());
+  });
+
+  it.each([
+    ['get', '/ciaels'],
+    ['get', '/ciaels/1'],
+    ['get', '/ciaels/download/excel'],
+    ['post', '/ciaels'],
+    ['post', '/ciaels/seed'],
+    ['patch', '/ciaels/1'],
+    ['delete', '/ciaels/1'],
+  ] as const)(
+    'solo administradores: %s %s responde 403 a General y Supervisor',
+    async (verb, route) => {
+      for (const user of [buildUser(), buildSupervisor()]) {
+        http.setUser(user);
+        await http.http()[verb](route).send({}).expect(403);
+      }
+      expect(service.findAllPaginated).not.toHaveBeenCalled();
+      expect(service.create).not.toHaveBeenCalled();
+    },
+  );
 
   describe('GET /ciaels', () => {
     it('con page y limit responde paginado', async () => {

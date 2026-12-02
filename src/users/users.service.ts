@@ -40,6 +40,7 @@ import { ZonesService } from '../zones/zones.service.js';
 import { ProcessesService } from '../processes/processes.service.js';
 import { assertManagesAllPlants } from './user-plant-scope.js';
 import { hasEppAccess } from '../epps/epp-access.js';
+import { hasRestrictedDashboard, isHdsOnly } from './special-accounts.js';
 import { ManufacturingPlant } from '../manufacturing-plants/entities/manufacturing-plant.entity.js';
 import { DEFAULT_PAGE_LIMIT } from '../shared/dto/pagination.decorators.js';
 
@@ -83,6 +84,10 @@ export type CurrentUser = Omit<User, 'hashPassword'> & {
   // Si puede usar EPP e inspección de extintores (ver hasEppAccess): antes el
   // UI tenía su propia lista de correos.
   eppAccess: boolean;
+  // Cuenta que solo consulta HDS (ver isHdsOnly): antes el UI tenía el correo.
+  hdsOnly: boolean;
+  // Dashboard sin tipos inseguros (ver hasRestrictedDashboard).
+  restrictedDashboard: boolean;
 };
 
 @Injectable()
@@ -600,6 +605,8 @@ export class UsersService {
       evidencePermissions: evidencePermissionsFor(user),
       isGembaWalkObserver: isObserver,
       eppAccess: hasEppAccess(user),
+      hdsOnly: isHdsOnly(user),
+      restrictedDashboard: hasRestrictedDashboard(user),
     };
   }
 

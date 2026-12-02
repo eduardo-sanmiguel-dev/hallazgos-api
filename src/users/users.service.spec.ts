@@ -858,6 +858,8 @@ describe('UsersService', () => {
         },
         isGembaWalkObserver: false,
         eppAccess: false,
+        hdsOnly: false,
+        restrictedDashboard: false,
       });
       expect(users.findOne).toHaveBeenCalledWith(
         expect.objectContaining({

@@ -7,6 +7,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 
+import { originOf } from '../shared/middlewares/origin.middleware.js';
+
 @Injectable()
 export class DeploymentUpdatesService implements OnModuleDestroy {
   private readonly logger = new Logger(DeploymentUpdatesService.name);
@@ -52,6 +54,9 @@ export class DeploymentUpdatesService implements OnModuleDestroy {
         if (error?.code !== 'ENOENT') this.logger.warn(error?.message);
       }
     }
+    // Mismo origen normalizado que OriginMiddleware: con FRONTEND_URL
+    // terminada en '/' o con ruta, antes se rechazaba toda conexión de la UI.
+    const allowedOrigin = originOf(this.config.get<string>('frontendUrl'));
     this.server = new WebSocketServer({
       server: httpServer,
       path: '/api/v1/deployments/ws',
@@ -59,8 +64,7 @@ export class DeploymentUpdatesService implements OnModuleDestroy {
       perMessageDeflate: false,
       // Canal público de solo lectura: publica únicamente un ID de build.
       // El navegador no puede cambiar la versión ni enviar notificaciones.
-      verifyClient: ({ origin }) =>
-        origin === this.config.get<string>('frontendUrl'),
+      verifyClient: ({ origin }) => !!allowedOrigin && origin === allowedOrigin,
     });
     this.server.on('error', (error) => this.logger.error(error.message));
     this.server.on('connection', (client) => {

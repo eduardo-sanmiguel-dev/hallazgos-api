@@ -196,12 +196,24 @@ describe('E2E: CIAEL', () => {
     expect(excel.headers['content-disposition']).toContain('.xlsx');
   });
 
+  it('solo administradores: General y Supervisor reciben 403', async () => {
+    for (const token of [e2e.tokens.general, e2e.tokens.supervisor]) {
+      await e2e.call('get', '/ciaels', token).expect(403);
+      await e2e.call('post', '/ciaels', token).send(ciael()).expect(403);
+    }
+  });
+
   describe('solo dentro de las plantas del usuario', () => {
     let record: number;
+    // Administradores de una sola planta (CIAEL es solo de administradores).
+    let adminTepotzotlan: string;
+    let adminColombia: string;
 
     beforeAll(async () => {
+      adminTepotzotlan = await e2e.sessionsFor.adminTepotzotlan();
+      adminColombia = await e2e.sessionsFor.adminColombia();
       const res = await e2e
-        .call('post', '/ciaels', e2e.tokens.general)
+        .call('post', '/ciaels', adminTepotzotlan)
         .send(ciael())
         .expect(201);
       record = res.body.id;
@@ -223,7 +235,7 @@ describe('E2E: CIAEL', () => {
     };
 
     it('un usuario de otra planta no lo ve en el listado, por id ni en el Excel', async () => {
-      const token = e2e.tokens.generalColombia;
+      const token = adminColombia;
 
       const list = await e2e.call('get', '/ciaels', token).expect(200);
       expect(list.body).toEqual({ data: [], count: 0 });
@@ -238,7 +250,7 @@ describe('E2E: CIAEL', () => {
 
       expect(await firstExcelEmployee(token)).toBeUndefined();
       // Control: un usuario de la planta sí lo recibe en ese renglón.
-      expect(await firstExcelEmployee(e2e.tokens.general)).toBe('Pedro Ruiz');
+      expect(await firstExcelEmployee(adminTepotzotlan)).toBe('Pedro Ruiz');
     });
 
     it('quien tiene ambas plantas filtra por cada una', async () => {
@@ -259,7 +271,7 @@ describe('E2E: CIAEL', () => {
 
     it('no registra en una planta ajena ni con colaborador, zona o líder de otra planta', async () => {
       const { tepotzotlan, manizales } = e2e.base.plants;
-      const colombia = e2e.tokens.generalColombia;
+      const colombia = adminColombia;
 
       await e2e
         .call('post', '/ciaels', colombia)
