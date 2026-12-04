@@ -22,7 +22,6 @@ import {
 } from './shared/middlewares/index.js';
 import { RequestContextModule } from './shared/services/request-context.module.js';
 import { DeleteUploadsOnErrorInterceptor } from './shared/interceptors/index.js';
-import { GistSecretGuardService } from './shared/services/gist-secret-guard.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
 import { ManufacturingPlantsModule } from './manufacturing-plants/manufacturing-plants.module.js';
@@ -150,7 +149,6 @@ import { EvidenceImageAccessMiddleware } from './evidences/evidence-image-access
   providers: [
     DeploymentUpdatesService,
     JwtService,
-    GistSecretGuardService,
     EvidenceImageAccessMiddleware,
     // Borra las imágenes subidas si la petición termina en error.
     { provide: APP_INTERCEPTOR, useClass: DeleteUploadsOnErrorInterceptor },

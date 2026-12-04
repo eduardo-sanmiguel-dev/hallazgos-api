@@ -17,9 +17,6 @@ export const EnvConfiguration = () => ({
     user: process.env.MAIL_USER,
     password: process.env.MAIL_PASSWORD,
   },
-  security: {
-    gistSecretUrl: process.env.GIST_SECRET_URL,
-  },
   // Envío de logs a OpenObserve (solo en producción).
   observe: {
     endpoint: process.env.OBSERVE_ENDPOINT,

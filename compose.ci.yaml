@@ -50,7 +50,6 @@ services:
       MAIL_HOST: 127.0.0.1
       MAIL_USER: ci@example.com
       MAIL_PASSWORD: mail-ci-only
-      GIST_SECRET_URL: http://127.0.0.1/unused-test-secret
       MAIL_TEST_DATABASE: comportarte_mail_runtime_test
       MAIL_TEST_PG_PORT: '5432'
       MAIL_TEST_REDIS_PORT: '6379'
