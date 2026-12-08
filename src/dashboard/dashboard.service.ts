@@ -37,64 +37,41 @@ const statusRank = (status: string) => {
 };
 
 /** Rol de los usuarios elegidos en el filtro "Responsable" del dashboard. */
-type ResponsibleRole = 'responsible' | 'supervisor';
-
-const ROLE_JOIN = {
-  responsible: { table: 'evidence_responsibles_user', alias: 'eru' },
-  supervisor: { table: 'evidence_supervisors_user', alias: 'esu' },
-} as const;
-
-/**
- * Limita una consulta (alias `evidence`) a los hallazgos donde `userIds`
- * tienen ese rol. Sin rol, la deja igual.
- */
-const filterByRole = (
-  query: SelectQueryBuilder<Evidence>,
-  role: ResponsibleRole | null,
-  userIds: number[],
-) => {
-  if (!role) return query;
-  const { table, alias } = ROLE_JOIN[role];
-  return query
-    .innerJoin(table, alias, `${alias}."evidenceId" = evidence.id`)
-    .andWhere(`${alias}."userId" IN (:...responsibleIds)`, {
-      responsibleIds: userIds,
-    });
-};
-
 /**
  * Filtro "Responsable" de las gráficas: los hallazgos donde esos usuarios son
- * responsables; si no hay ninguno, donde son supervisores (un supervisor sin
- * responsables ve lo que supervisa). Sin usuarios elegidos, sin filtro.
- * `role` dice cuál se usó, para que otra consulta de la misma gráfica (p. ej.
- * un conteo complementario) siga la misma decisión.
+ * responsables y, si un hallazgo no tiene responsables, donde son
+ * supervisores. Se decide por hallazgo, igual que la lista de hallazgos y la
+ * gráfica "Hallazgos por responsable". Antes se decidía para todo el grupo:
+ * con varias personas, si alguna era responsable de algo, se perdía lo que
+ * otra supervisaba sin responsable. Con EXISTS, un hallazgo con dos de las
+ * personas elegidas cuenta una vez. Sin usuarios elegidos, sin filtro.
  */
+const filterByResponsibleOrSupervisor = (
+  query: SelectQueryBuilder<Evidence>,
+  userIds: number[] | undefined,
+) =>
+  userIds?.length
+    ? query.andWhere(
+        `(EXISTS (SELECT 1 FROM evidence_responsibles_user fr
+                   WHERE fr."evidenceId" = evidence.id
+                     AND fr."userId" IN (:...responsibleIds))
+          OR (NOT EXISTS (SELECT 1 FROM evidence_responsibles_user fr
+                           WHERE fr."evidenceId" = evidence.id)
+              AND EXISTS (SELECT 1 FROM evidence_supervisors_user fs
+                           WHERE fs."evidenceId" = evidence.id
+                             AND fs."userId" IN (:...responsibleIds))))`,
+        { responsibleIds: userIds },
+      )
+    : query;
+
+/** Aplica el filtro de responsables a la consulta y la corre. */
 const byResponsibleOrSupervisor = async <R>(
   responsibleIds: number[] | undefined,
   build: () => SelectQueryBuilder<Evidence>,
   run: (query: SelectQueryBuilder<Evidence>) => Promise<R>,
-  isEmpty: (result: NoInfer<R>) => boolean,
-): Promise<{ result: R; role: ResponsibleRole | null }> => {
-  if (!responsibleIds?.length) {
-    return { result: await run(build()), role: null };
-  }
-  const asResponsible = await run(
-    filterByRole(build(), 'responsible', responsibleIds),
-  );
-  if (!isEmpty(asResponsible)) {
-    return { result: asResponsible, role: 'responsible' };
-  }
-  return {
-    result: await run(filterByRole(build(), 'supervisor', responsibleIds)),
-    role: 'supervisor',
-  };
-};
-
-/** Sin filas (para byResponsibleOrSupervisor con getRawMany). */
-const noRows = (rows: unknown[]) => rows.length === 0;
-/** Conteo en cero o sin fila (para byResponsibleOrSupervisor con getRawOne). */
-const zeroTotal = (row: { total?: string | number } | undefined) =>
-  Number(row?.total || 0) === 0;
+): Promise<{ result: R }> => ({
+  result: await run(filterByResponsibleOrSupervisor(build(), responsibleIds)),
+});
 
 @Injectable()
 export class DashboardService {
@@ -1201,7 +1178,6 @@ export class DashboardService {
             query
               .groupBy('evidence.status')
               .getRawMany<{ status: string; total: string }>(),
-          noRows,
         )
       ).result;
 
@@ -1390,7 +1366,6 @@ export class DashboardService {
         () => buildBaseQuery(),
         (query) =>
           query.groupBy('evidence."priorityDays"').getRawMany<RawPriority>(),
-        noRows,
       )
     ).result;
 
@@ -1426,7 +1401,6 @@ export class DashboardService {
       responsibleIds,
       () => buildCountBaseQuery(),
       (query) => query.getRawOne<RawCount>(),
-      zeroTotal,
     );
     const totalWithoutPriority = Number(countRow?.total || 0);
 
@@ -1557,17 +1531,15 @@ export class DashboardService {
       total: string;
     };
 
-    const { result: rows, role } = await byResponsibleOrSupervisor(
+    const { result: rows } = await byResponsibleOrSupervisor(
       responsibleIds,
       buildBaseQuery,
       (query) => query.groupBy(riskCase).getRawMany<RawRisk>(),
-      noRows,
     );
-    // El conteo sin prioridad sigue la misma decisión que las filas.
-    const countWithoutPriority = await filterByRole(
+    // El conteo sin prioridad, con el mismo filtro que las filas.
+    const countWithoutPriority = await filterByResponsibleOrSupervisor(
       buildCountBaseQuery(),
-      role,
-      responsibleIds ?? [],
+      responsibleIds,
     ).getRawOne<RawCount>();
     const totalWithoutPriority = Number(countWithoutPriority?.total || 0);
 
@@ -1685,7 +1657,6 @@ export class DashboardService {
           query
             .groupBy('area.name')
             .getRawMany<{ name: string; ids: number[]; total: string }>(),
-        noRows,
       )
     ).result;
 
@@ -1791,7 +1762,6 @@ export class DashboardService {
           query
             .groupBy('mainType.name')
             .getRawMany<{ name: string; ids: number[]; total: string }>(),
-        noRows,
       )
     ).result;
 
@@ -1931,7 +1901,6 @@ export class DashboardService {
         responsibleIds,
         () => buildBaseQuery(),
         (query) => query.getRawMany<RawPoint>(),
-        noRows,
       ),
       this.findStatusByFilters(
         manufacturingPlantId,
@@ -2549,7 +2518,6 @@ export class DashboardService {
             .groupBy('area.name')
             .addGroupBy('evidence.status')
             .getRawMany<RawRow>(),
-        noRows,
       )
     ).result;
 
@@ -2704,7 +2672,6 @@ export class DashboardService {
             .groupBy('evidence.status')
             .addGroupBy('area.name')
             .getRawMany<RawRow>(),
-        noRows,
       )
     ).result;
 
@@ -2845,7 +2812,6 @@ export class DashboardService {
       responsibleIds,
       buildKpiQuery,
       (query) => query.getRawOne<KpiRawRow>(),
-      zeroTotal,
     );
 
     const total = Number(rawRow?.total || 0);
@@ -2953,7 +2919,6 @@ export class DashboardService {
             .groupBy(monthTruncExpression)
             .orderBy(monthTruncExpression, 'ASC')
             .getRawMany<RawRow>(),
-        noRows,
       )
     ).result;
 

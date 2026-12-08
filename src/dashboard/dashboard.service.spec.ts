@@ -13,6 +13,14 @@ import { DashboardService } from './dashboard.service.js';
 
 // El SQL se verifica contra PostgreSQL en test/db/dashboard.int-spec.ts.
 // Aquí se comprueban validaciones, alcance de los filtros y transformaciones.
+/** El filtro de responsables por hallazgo (responsable o, sin responsables, supervisor). */
+const responsibleFilter = (ids: number[]) => [
+  expect.stringMatching(
+    /EXISTS \(SELECT 1 FROM evidence_responsibles_user[\s\S]*NOT EXISTS[\s\S]*evidence_supervisors_user/,
+  ),
+  { responsibleIds: ids },
+];
+
 describe('DashboardService: reglas y resultados de reportes', () => {
   let service: DashboardService,
     plants: RepositoryMock<ManufacturingPlant>,
@@ -209,38 +217,20 @@ describe('DashboardService: reglas y resultados de reportes', () => {
         expect.anything(),
       );
     });
-    it('consulta responsables cuando tienen datos sin recurrir a supervisores', async () => {
+    // Por hallazgo y en una sola consulta: antes, si alguna persona elegida
+    // era responsable de algo, se perdía lo que otra supervisaba sin
+    // responsable.
+    it('filtra por responsable o, sin responsables, por supervisor en una consulta', async () => {
       qb().getRawMany.mockResolvedValue([...rows]);
       qb().getRawOne.mockResolvedValue({ total: '2' });
-      const result = await invoke(method, 1, start, end, [4], [11], [8]);
+      const result = await invoke(method, 1, start, end, [4], [11, 12], [8]);
       expect(result.total).toBe(total);
-      expect(qb().innerJoin).toHaveBeenCalledWith(
-        'evidence_responsibles_user',
-        'eru',
-        expect.any(String),
-      );
-      expect(qb().innerJoin).not.toHaveBeenCalledWith(
-        'evidence_supervisors_user',
-        'esu',
-        expect.any(String),
-      );
-    });
-    it('recurre a supervisores cuando no hay resultados de responsables', async () => {
-      qb()
-        .getRawMany.mockResolvedValueOnce([])
-        .mockResolvedValue([...rows]);
-      qb().getRawOne.mockResolvedValue(null);
-      const result = await invoke(method, 1, start, end, [4], [11], [8]);
-      expect(result.total).toBe(total);
-      expect(qb().innerJoin).toHaveBeenCalledWith(
-        'evidence_supervisors_user',
-        'esu',
-        expect.any(String),
-      );
+      // Las barras por persona ya contaban así (una consulta por rol).
+      if (method === 'findAssignedResponsiblesByFilters') return;
       expect(qb().andWhere).toHaveBeenCalledWith(
-        'esu."userId" IN (:...responsibleIds)',
-        { responsibleIds: [11] },
+        ...responsibleFilter([11, 12]),
       );
+      expect(qb().innerJoin).not.toHaveBeenCalled();
     });
     it('propaga errores de almacenamiento sin convertirlos en reportes vacíos', async () => {
       qb().getRawMany.mockRejectedValue(Error('database unavailable'));
@@ -635,18 +625,12 @@ describe('DashboardService: reglas y resultados de reportes', () => {
         avgResolutionDays: 0,
         backlogActive: 0,
       }));
-    it('usa supervisores si el responsable no tiene hallazgos', async () => {
-      qb()
-        .getRawOne.mockResolvedValueOnce({ total: '0' })
-        .mockResolvedValueOnce({ total: '4', closed: '3' });
+    it('filtra por responsable o supervisor en una sola consulta', async () => {
+      qb().getRawOne.mockResolvedValueOnce({ total: '4', closed: '3' });
       expect(
         await invoke('findSolidGaugeKpiByFilters', 1, start, end, [], [11]),
       ).toMatchObject({ total: 4, closurePercentage: 75 });
-      expect(qb().innerJoin).toHaveBeenCalledWith(
-        'evidence_supervisors_user',
-        'esu',
-        expect.any(String),
-      );
+      expect(qb().andWhere).toHaveBeenCalledWith(...responsibleFilter([11]));
     });
   });
   describe('mapa de calor', () => {
@@ -712,11 +696,8 @@ describe('DashboardService: reglas y resultados de reportes', () => {
         maxY: 0,
         maxValue: 0,
       }));
-    it('usa responsables y su fallback a supervisores', async () => {
-      qb()
-        .getRawMany.mockResolvedValueOnce([])
-        .mockResolvedValueOnce(points)
-        .mockResolvedValue([]);
+    it('filtra por responsable o supervisor', async () => {
+      qb().getRawMany.mockResolvedValueOnce(points).mockResolvedValue([]);
       const result = await invoke(
         'findHeatmapByFilters',
         1,
@@ -727,11 +708,7 @@ describe('DashboardService: reglas y resultados de reportes', () => {
         [8],
       );
       expect(result.totalEvidences).toBe(7);
-      expect(qb().innerJoin).toHaveBeenCalledWith(
-        'evidence_supervisors_user',
-        'esu',
-        expect.any(String),
-      );
+      expect(qb().andWhere).toHaveBeenCalledWith(...responsibleFilter([11]));
     });
   });
   describe('pronóstico mensual', () => {
@@ -787,10 +764,10 @@ describe('DashboardService: reglas y resultados de reportes', () => {
         [0, 2],
       ]);
     });
-    it('el pronóstico aplica el mismo fallback de responsable a supervisor', async () => {
-      qb()
-        .getRawMany.mockResolvedValueOnce([])
-        .mockResolvedValueOnce([{ monthKey: '2026-01', total: '4' }]);
+    it('el pronóstico aplica el mismo filtro de responsable o supervisor', async () => {
+      qb().getRawMany.mockResolvedValueOnce([
+        { monthKey: '2026-01', total: '4' },
+      ]);
       const result = await invoke(
         'findAreaRangeLineByFilters',
         1,
@@ -800,11 +777,7 @@ describe('DashboardService: reglas y resultados de reportes', () => {
         [11],
       );
       expect(result.actualSeries[0]).toBe(4);
-      expect(qb().innerJoin).toHaveBeenCalledWith(
-        'evidence_supervisors_user',
-        'esu',
-        expect.any(String),
-      );
+      expect(qb().andWhere).toHaveBeenCalledWith(...responsibleFilter([11]));
     });
   });
   describe('selector de responsables', () => {

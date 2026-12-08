@@ -614,4 +614,55 @@ describe('Integración: dashboard', () => {
     expect(Number(row.total_mes_actual)).toBe(1);
     expect(body.map(({ user_id }) => user_id)).not.toContain(onlyOther.id);
   });
+
+  // Caso real: dos responsables elegidos; uno es responsable de hallazgos y
+  // el otro supervisa uno sin responsable. Antes, como el primero tenía
+  // datos, las gráficas ya no buscaban como supervisor y perdían ese.
+  describe('varias personas en el filtro de responsables', () => {
+    const created: Evidence[] = [];
+    afterAll(() =>
+      e2e.dataSource.getRepository(Evidence).remove(created.splice(0)),
+    );
+
+    it('cada hallazgo cuenta por su responsable o, sin responsables, su supervisor', async () => {
+      const { general, supervisor } = e2e.base.users;
+      const both = [general.id, supervisor.id].join(',');
+      const count = async (responsibleIds: string) => {
+        const { body } = await get(
+          `status-by-filters?${filters({ responsibleIds })}`,
+        );
+        return body.total as number;
+      };
+      const listCount = async (responsibleIds: string) =>
+        (
+          await e2e
+            .call(
+              'get',
+              `/evidences?${filters({ responsibleIds })}&page=1&limit=1`,
+              e2e.tokens.general,
+            )
+            .expect(200)
+        ).body.count as number;
+
+      const before = await count(both);
+      // Solo lo supervisa `supervisor`, sin responsables: cuenta.
+      created.push(
+        await saveEvidence(e2e.dataSource, e2e.base, {
+          supervisors: [supervisor],
+          responsibles: [],
+        }),
+      );
+      expect(await count(both)).toBe(before + 1);
+
+      // Las dos personas son responsables: cuenta una vez.
+      created.push(
+        await saveEvidence(e2e.dataSource, e2e.base, {
+          supervisors: [],
+          responsibles: [general, supervisor],
+        }),
+      );
+      expect(await count(both)).toBe(before + 2);
+      expect(await count(both)).toBe(await listCount(both));
+    });
+  });
 });
