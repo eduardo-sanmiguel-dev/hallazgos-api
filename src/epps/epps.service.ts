@@ -327,17 +327,25 @@ export class EppsService {
       area: 'area.name',
     };
 
+    // La planta va en EXISTS y no en un join: así cada empleado es una sola
+    // fila (cargo y área son de uno a uno) y la página sale con LIMIT/OFFSET
+    // en una consulta. Con skip/take y un join, TypeORM hacía antes otra
+    // consulta DISTINCT sobre todos los empleados solo para sacar los ids de
+    // la página (p50 10 ms, pero hasta 1.7 s con la caché de Postgres fría).
     const query = this.employeeRepository
       .createQueryBuilder('employee')
-      .innerJoin(
-        'employee.manufacturingPlants',
-        'manufacturingPlant',
-        'manufacturingPlant.id = :manufacturingPlantId',
-        { manufacturingPlantId: Number(manufacturingPlantId) },
-      )
       .leftJoinAndSelect('employee.position', 'position')
       .leftJoinAndSelect('employee.area', 'area')
       .where('employee.isActive = :isActive', { isActive: true })
+      .andWhere(
+        `EXISTS (
+          SELECT 1
+            FROM employees_manufacturing_plants employee_plant
+           WHERE employee_plant."employeeId" = employee.id
+             AND employee_plant."manufacturingPlantId" = :manufacturingPlantId
+        )`,
+        { manufacturingPlantId: Number(manufacturingPlantId) },
+      )
       .andWhere(
         `EXISTS (
           SELECT 1
@@ -391,8 +399,8 @@ export class EppsService {
       )
       // Desempate estable para que una fila no salte entre páginas.
       .addOrderBy('employee.id', 'ASC')
-      .skip((page - 1) * limit)
-      .take(limit)
+      .offset((page - 1) * limit)
+      .limit(limit)
       .getManyAndCount();
 
     if (withHistory === 'false') {

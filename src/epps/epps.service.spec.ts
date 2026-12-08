@@ -461,10 +461,10 @@ describe('EppsService', () => {
       expect(result).toMatchObject({ count: 2, page: 2, limit: 5 });
       expect(result.data[0].epps.map(({ id }) => id)).toEqual([5, 6]);
       expect(result.data[1].epps).toEqual([]);
-      expect(qb().innerJoin).toHaveBeenCalledWith(
-        'employee.manufacturingPlants',
-        'manufacturingPlant',
-        'manufacturingPlant.id = :manufacturingPlantId',
+      // Planta en EXISTS, sin join: una fila por empleado.
+      expect(qb().innerJoin).not.toHaveBeenCalled();
+      expect(qb().andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('FROM employees_manufacturing_plants'),
         { manufacturingPlantId: 1 },
       );
       expect(qb().orderBy).toHaveBeenCalledWith(
@@ -472,8 +472,10 @@ describe('EppsService', () => {
         'DESC',
         'NULLS LAST',
       );
-      expect(qb().skip).toHaveBeenCalledWith(5);
-      expect(qb().take).toHaveBeenCalledWith(5);
+      // LIMIT/OFFSET directos: skip/take agregaba una consulta DISTINCT.
+      expect(qb().offset).toHaveBeenCalledWith(5);
+      expect(qb().limit).toHaveBeenCalledWith(5);
+      expect(qb().skip).not.toHaveBeenCalled();
     });
 
     it('acota página y límite y ordena por nombre ascendente por defecto', async () => {
@@ -488,8 +490,8 @@ describe('EppsService', () => {
         'ASC',
         'NULLS LAST',
       );
-      expect(qb().skip).toHaveBeenCalledWith(0);
-      expect(qb().take).toHaveBeenCalledWith(100);
+      expect(qb().offset).toHaveBeenCalledWith(0);
+      expect(qb().limit).toHaveBeenCalledWith(100);
     });
 
     it('aplica filtros de equipo, fechas, área, puesto y búsqueda (escapando comodines)', async () => {
@@ -503,7 +505,7 @@ describe('EppsService', () => {
         search: ' 50%_a ',
       });
 
-      const [existsSql, existsParams] = qb().andWhere.mock.calls[0] as [
+      const [existsSql, existsParams] = qb().andWhere.mock.calls[1] as [
         string,
         object,
       ];
@@ -544,13 +546,14 @@ describe('EppsService', () => {
     it('sin filtros opcionales no los agrega', async () => {
       await service.findPaginated({ manufacturingPlantId: 1 });
 
-      const [existsSql, existsParams] = qb().andWhere.mock.calls[0] as [
+      const [existsSql, existsParams] = qb().andWhere.mock.calls[1] as [
         string,
         object,
       ];
       expect(existsSql).not.toContain(':equipmentId');
       expect(existsParams).toEqual({});
-      expect(qb().andWhere).toHaveBeenCalledTimes(1);
+      // Solo planta y entregas activas.
+      expect(qb().andWhere).toHaveBeenCalledTimes(2);
     });
 
     it('con withHistory=false responde la página sin consultar el historial', async () => {

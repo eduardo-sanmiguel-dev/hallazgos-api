@@ -134,6 +134,57 @@ describe('E2E: EPP y equipos', () => {
     ]);
   });
 
+  // La página sale en una consulta con LIMIT/OFFSET: antes, skip/take con el
+  // join de planta agregaba un SELECT DISTINCT sobre todos los empleados.
+  it('la lista pagina sin repetir ni saltar empleados y sin la consulta DISTINCT', async () => {
+    const repo = e2e.dataSource.getRepository(Employee);
+    const { tepotzotlan, manizales } = e2e.base.plants;
+    // Uno en dos plantas: con un join de planta podría salir repetido.
+    const extra = await repo.save([
+      {
+        code: 901,
+        name: 'Beto Ruiz',
+        manufacturingPlants: [tepotzotlan, manizales],
+      },
+      { code: 902, name: 'Carla Díaz', manufacturingPlants: [tepotzotlan] },
+    ]);
+    try {
+      for (const { id } of extra)
+        await e2e
+          .call('post', '/epps', eppUser)
+          .send(delivery(id, casco.id))
+          .expect(201);
+
+      const ids: number[] = [];
+      let queries: string[] = [];
+      for (let page = 1; page <= 4; page++) {
+        let body: { count: number; data: { id: number }[] };
+        const recorded = await recordQueries(async () => {
+          ({ body } = await e2e
+            .call(
+              'get',
+              `/epps?manufacturingPlantId=1&page=${page}&limit=1&withHistory=false`,
+              e2e.tokens.general,
+            )
+            .expect(200));
+        });
+        if (page === 1) queries = recorded;
+        expect(body.count).toBe(3);
+        ids.push(...body.data.map(({ id }) => id));
+      }
+
+      // Por nombre: Ana, Beto, Carla; la página 4 viene vacía.
+      expect(ids).toEqual([employee.id, extra[0].id, extra[1].id]);
+      expect(countMatching(queries, /"distinctAlias"/)).toBe(0);
+      expect(countMatching(queries, /FROM "employee"/i)).toBe(2);
+    } finally {
+      await repo.update(
+        extra.map(({ id }) => id),
+        { isActive: false },
+      );
+    }
+  });
+
   it('recién entregado: la frecuencia indica cuándo se puede volver a entregar', async () => {
     const res = await e2e
       .call(
