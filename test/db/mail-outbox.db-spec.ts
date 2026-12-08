@@ -203,6 +203,74 @@ describe('Mail outbox: real PostgreSQL, controlled SMTP transport', () => {
     expect((await row(other)).status).toBe('blocked');
     expect(await delivery.due()).toHaveLength(0);
   });
+  it('cada 15 min prueba con un correo si el buzón ya tiene espacio y entonces libera el resto', async () => {
+    const quota = {
+      responseCode: 554,
+      response:
+        'STOREDRV.Submission.Exception:QuotaExceededException.MapiExceptionStorageOverQuotaLimitExceeded',
+    };
+    const first = await pending(),
+      second = await pending(),
+      third = await pending();
+    sendMail.mockRejectedValueOnce(quota);
+    await delivery.process(first);
+    const ago = async (minutes: number) => {
+      await db.query(
+        `UPDATE email_provider_state SET updated_at=now()-make_interval(mins => $1),next_send_at=now()`,
+        [minutes],
+      );
+    };
+    const account = async () =>
+      (await db.query('SELECT paused,reason FROM email_provider_state'))[0];
+
+    // Antes de 15 min no se prueba.
+    await ago(10);
+    await delivery.reconcile();
+    expect(await account()).toEqual({ paused: true, reason: 'sender_quota' });
+
+    // Prueba: se reanuda y solo un correo vuelve a la cola.
+    await ago(16);
+    await delivery.reconcile();
+    expect(await account()).toEqual({
+      paused: false,
+      reason: 'sender_quota_probe',
+    });
+    const due = await delivery.due();
+    expect(due).toHaveLength(1);
+
+    // El buzón sigue lleno: vuelve a pausarse sin alertar otra vez.
+    errorLog.mockClear();
+    sendMail.mockRejectedValueOnce(quota);
+    await delivery.process(due[0].id);
+    expect(await account()).toEqual({ paused: true, reason: 'sender_quota' });
+    expect(errorLog).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'mail_account_blocked' }),
+    );
+    expect(await delivery.due()).toHaveLength(0);
+
+    // Ya hay espacio: la prueba sale y se liberan los demás.
+    await ago(16);
+    await delivery.reconcile();
+    const [probe] = await delivery.due();
+    await delivery.process(probe.id);
+    expect(await account()).toEqual({ paused: false, reason: null });
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'mail_account_resumed',
+        automatic: true,
+        released: 2,
+      }),
+    );
+    const statuses = await db.query(
+      'SELECT status FROM email_notifications WHERE id = ANY($1) ORDER BY status',
+      [[first, second, third]],
+    );
+    expect(statuses.map((r: { status: string }) => r.status)).toEqual([
+      'accepted',
+      'pending',
+      'pending',
+    ]);
+  });
   it('keeps an interrupted send uncertain after reboot and recovers untouched pending mail', async () => {
     const id = await pending();
     await delivery.claim(id);

@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 
 // Commands shared by GitHub Actions and the local Linux container.
 const stages = {
-  typecheck: [['typecheck']],
+  typecheck: [['typecheck'], ['lint']],
   unit: [
     ['test:cov', '--config', './jest.config.js', '--ci', '--runInBand'],
     ['exec', 'node', 'scripts/coverage-goal.js'],

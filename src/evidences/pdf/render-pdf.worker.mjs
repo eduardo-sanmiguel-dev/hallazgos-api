@@ -27,7 +27,10 @@ pdfMake.setLocalAccessPolicy((path) =>
 );
 
 // Una tarea a la vez por hilo: el pool no manda otra hasta recibir respuesta.
-parentPort.on('message', async (docDefinition) => {
+// render nunca rechaza: todo error vuelve al pool como mensaje.
+parentPort.on('message', (docDefinition) => void render(docDefinition));
+
+async function render(docDefinition) {
   try {
     const pdf = await pdfMake.createPdf(docDefinition).getBuffer();
     // Copia propia del PDF para transferirla sin duplicarla en memoria (el
@@ -42,4 +45,4 @@ parentPort.on('message', async (docDefinition) => {
       error: error instanceof Error ? error.message : String(error),
     });
   }
-});
+}

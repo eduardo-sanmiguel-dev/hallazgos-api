@@ -23,7 +23,10 @@ español.
 - **SWC compila sin revisar tipos**: los revisa `pnpm typecheck` (TS 7).
 - **TypeORM 0.3 + PostgreSQL 18.6**, sin `synchronize`; las migraciones corren
   al arrancar.
-- **pnpm 12**. ESLint marca como error las promesas sin `await`/`.catch`.
+- **pnpm 12**. oxlint (con tipos, `.oxlintrc.json`) marca como error las
+  promesas sin `await`/`.catch` en `.ts`, `.js` y `.mjs`; corre en CI y en el
+  pre-push. Formato con oxfmt (`.oxfmtrc.json`), que pasa los archivos a LF:
+  en archivos CRLF, formatear solo los tocados y conservar su EOL.
 
 ## Dónde mirar
 

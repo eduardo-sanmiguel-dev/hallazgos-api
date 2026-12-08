@@ -180,6 +180,12 @@ pnpm mail:status   # estado de la cola de correos en producción
 pnpm mail:admin <health|report|resume|retry|cancel> …   # ver src/mail-admin.ts
 ```
 
+Una cuenta pausada por buzón lleno (`sender_quota`) no necesita `resume`: cada
+15 min `mail-worker` la reanuda a prueba con un solo correo. Si el buzón sigue
+lleno, se pausa otra vez sin alertar de nuevo (`mail_account_probe_failed`); si
+el correo sale, libera los demás y registra `mail_account_resumed`. Las pausas
+por autenticación sí esperan un `resume` manual.
+
 Estas pruebas reproducen las validaciones previas al deploy. El paso SSH y el
 script del VPS solo corren en Actions: conexión, secretos, espacio en disco,
 configuración y servicios de producción todavía pueden causar un fallo allí.

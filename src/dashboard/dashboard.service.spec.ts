@@ -494,14 +494,16 @@ describe('DashboardService: reglas y resultados de reportes', () => {
   it.each(['findAreasByFilters', 'findMainTypesByFilters'] as const)(
     '%s ordena por cantidad descendente',
     async (method) => {
+      // Postgres puede devolver los ids como texto; sin fila de catálogo
+      // ("Sin zona"), sin ids.
       qb().getRawMany.mockResolvedValue([
         { name: 'Menor', total: '2' },
-        { name: 'Mayor', total: '9' },
+        { name: 'Mayor', ids: ['4', 7], total: '9' },
       ]);
       const result = await invoke(method);
       expect(result.seriesData).toEqual([
-        { name: 'Mayor', y: 9 },
-        { name: 'Menor', y: 2 },
+        { name: 'Mayor', ids: [4, 7], y: 9 },
+        { name: 'Menor', ids: [], y: 2 },
       ]);
       expect(result.total).toBe(11);
     },

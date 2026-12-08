@@ -1641,6 +1641,9 @@ export class DashboardService {
         .leftJoin('evidence.zone', 'zone')
         .leftJoin('zone.area', 'area')
         .select(`COALESCE(area.name, 'Sin zona')`, 'name')
+        // Ids de la zona (varias si comparten nombre), para que la gráfica
+        // abra la lista de hallazgos filtrada; vacío en "Sin zona".
+        .addSelect('ARRAY_REMOVE(ARRAY_AGG(DISTINCT area.id), NULL)', 'ids')
         .addSelect('COUNT(*)', 'total')
         .where('evidence."manufacturingPlantId" = :manufacturingPlantId', {
           manufacturingPlantId,
@@ -1672,7 +1675,7 @@ export class DashboardService {
       return query;
     };
 
-    let rows: { name: string; total: string }[] = [];
+    let rows: { name: string; ids: number[]; total: string }[] = [];
 
     rows = (
       await byResponsibleOrSupervisor(
@@ -1681,7 +1684,7 @@ export class DashboardService {
         (query) =>
           query
             .groupBy('area.name')
-            .getRawMany<{ name: string; total: string }>(),
+            .getRawMany<{ name: string; ids: number[]; total: string }>(),
         noRows,
       )
     ).result;
@@ -1689,6 +1692,7 @@ export class DashboardService {
     const seriesData = rows
       .map((row) => ({
         name: row.name,
+        ids: (row.ids || []).map(Number),
         y: Number(row.total),
       }))
       .sort((a, b) => b.y - a.y);
@@ -1746,6 +1750,8 @@ export class DashboardService {
         .leftJoin('evidence.zone', 'zone')
         .leftJoin('evidence.mainType', 'mainType')
         .select(`COALESCE(mainType.name, 'Sin clasificacion')`, 'name')
+        // Igual que en zonas: ids para abrir la lista filtrada.
+        .addSelect('ARRAY_REMOVE(ARRAY_AGG(DISTINCT mainType.id), NULL)', 'ids')
         .addSelect('COUNT(*)', 'total')
         .where('evidence."manufacturingPlantId" = :manufacturingPlantId', {
           manufacturingPlantId,
@@ -1775,7 +1781,7 @@ export class DashboardService {
       return query;
     };
 
-    let rows: { name: string; total: string }[] = [];
+    let rows: { name: string; ids: number[]; total: string }[] = [];
 
     rows = (
       await byResponsibleOrSupervisor(
@@ -1784,7 +1790,7 @@ export class DashboardService {
         (query) =>
           query
             .groupBy('mainType.name')
-            .getRawMany<{ name: string; total: string }>(),
+            .getRawMany<{ name: string; ids: number[]; total: string }>(),
         noRows,
       )
     ).result;
@@ -1792,6 +1798,7 @@ export class DashboardService {
     const seriesData = rows
       .map((row) => ({
         name: row.name,
+        ids: (row.ids || []).map(Number),
         y: Number(row.total),
       }))
       .sort((a, b) => b.y - a.y);

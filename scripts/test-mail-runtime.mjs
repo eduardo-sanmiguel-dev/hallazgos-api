@@ -154,12 +154,16 @@ async function cli(...args) {
 // Capture the real CLI's structured logs without contacting production OpenObserve.
 async function checkReport(expectBlocked) {
   const entries = [];
-  const observe = createHttpServer(async (request, response) => {
+  const collect = async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
     entries.push(...JSON.parse(body));
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end('{}');
+  };
+  // Un cuerpo inválido rechaza sin manejar y tumba la prueba, como antes.
+  const observe = createHttpServer((request, response) => {
+    void collect(request, response);
   });
   await new Promise((resolve) => observe.listen(0, '127.0.0.1', resolve));
   try {

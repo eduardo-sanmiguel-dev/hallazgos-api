@@ -167,6 +167,26 @@ describe('Integración: dashboard', () => {
       ]);
     });
 
+    // La UI abre la lista de hallazgos con estos ids al hacer clic en la
+    // gráfica: deben ser los de la fila y contar lo mismo como filtro.
+    it.each([
+      ['areas-by-filters', 'areaIds', () => e2e.base.area.id],
+      ['main-types-by-filters', 'mainTypeIds', () => e2e.base.mainType.id],
+    ] as const)(
+      '/%s devuelve los ids de cada fila',
+      async (path, param, expectedId) => {
+        const { body } = await get(`${path}?${filters()}`);
+
+        expect(body.seriesData).toEqual([
+          expect.objectContaining({ ids: [expectedId()], y: 5 }),
+        ]);
+        const filtered = await get(
+          `status-by-filters?${filters({ [param]: body.seriesData[0].ids.join(',') })}`,
+        );
+        expect(filtered.body.total).toBe(5);
+      },
+    );
+
     it('status-by-filters por área y por responsable', async () => {
       const byArea = await get(
         `status-by-filters?${filters({ areaIds: String(e2e.base.area.id) })}`,

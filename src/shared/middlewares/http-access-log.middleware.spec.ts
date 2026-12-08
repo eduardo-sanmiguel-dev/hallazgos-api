@@ -45,6 +45,30 @@ describe('httpAccessLog', () => {
     });
   });
 
+  it('sin sesión ni user-agent no agrega esos campos', () => {
+    const { finish } = run({ originalUrl: '/api/v1/auth/login', headers: {} });
+    finish();
+
+    const [entry] = ship.mock.calls[0];
+    expect(entry).not.toHaveProperty('user_id');
+    expect(entry).not.toHaveProperty('user_agent');
+  });
+
+  it('identifica al usuario en sesión y el cliente, sin datos personales', () => {
+    const { finish } = run({
+      originalUrl: '/api/v1/evidences',
+      headers: { 'user-agent': `python-requests/2.32 ${'x'.repeat(300)}` },
+      user: { id: 38, email: 'persona@empresa.com' } as Request['user'],
+    });
+    finish();
+
+    const [entry] = ship.mock.calls[0];
+    expect(entry).toMatchObject({ user_id: 38 });
+    expect(entry.user_agent).toMatch(/^python-requests\/2\.32 /);
+    expect(entry.user_agent).toHaveLength(200);
+    expect(JSON.stringify(entry)).not.toContain('persona@empresa.com');
+  });
+
   it.each([
     [404, 'warn'],
     [500, 'error'],

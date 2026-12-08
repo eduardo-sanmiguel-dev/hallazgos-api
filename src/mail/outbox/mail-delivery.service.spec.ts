@@ -532,6 +532,104 @@ describe('MailDeliveryService', () => {
       );
     });
 
+    describe('reanudación a prueba tras buzón lleno', () => {
+      const withProvider = (reason: string | null) => {
+        const defaultQuery = query.getMockImplementation();
+        query.mockImplementation(async (sql: string, args?: unknown[]) =>
+          sql.includes('SELECT account,reason')
+            ? [{ account: 'sender@test.com', reason }]
+            : defaultQuery(sql, args),
+        );
+      };
+
+      it('reanuda a prueba cada cuenta pausada por cuota y libera un solo correo', async () => {
+        await service.reconcile();
+
+        expect(query).toHaveBeenCalledWith(
+          expect.stringContaining(
+            "reason='sender_quota' AND updated_at<=now()-interval '15 minutes'",
+          ),
+          ['sender_quota_probe'],
+        );
+        expect(query).toHaveBeenCalledWith(
+          expect.stringContaining('ORDER BY priority,created_at LIMIT 1'),
+          ['sender@test.com'],
+        );
+        expect(Logger.prototype.log).toHaveBeenCalledWith({
+          component: 'mail-worker',
+          event: 'mail_account_probe',
+          account: 'sender@test.com',
+        });
+      });
+
+      it('sin cuentas por probar no libera nada', async () => {
+        query.mockResolvedValue([]);
+
+        await service.reconcile();
+
+        expect(query).not.toHaveBeenCalledWith(
+          expect.stringContaining('LIMIT 1'),
+          expect.anything(),
+        );
+      });
+
+      it('si la prueba vuelve a chocar con el buzón lleno, pausa sin otra alerta', async () => {
+        withProvider('sender_quota_probe');
+        sendMail.mockRejectedValue({
+          responseCode: 554,
+          response: 'STOREDRV.Submission Mailbox full',
+        });
+
+        await processRow();
+
+        expect(query).toHaveBeenCalledWith(
+          expect.stringContaining('SET paused=true'),
+          ['sender@test.com', 'sender_quota'],
+        );
+        expect(Logger.prototype.error).not.toHaveBeenCalledWith(
+          expect.objectContaining({ event: 'mail_account_blocked' }),
+        );
+        expect(Logger.prototype.log).toHaveBeenCalledWith(
+          expect.objectContaining({ event: 'mail_account_probe_failed' }),
+        );
+      });
+
+      it('si la prueba sale, libera lo bloqueado y avisa la recuperación', async () => {
+        withProvider('sender_quota_probe');
+
+        await processRow();
+
+        expect(query).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /last_error_category='sender_quota' AND expires_at>now\(\)\s+RETURNING id/,
+          ),
+          ['sender@test.com'],
+        );
+        expect(query).toHaveBeenCalledWith(
+          expect.stringContaining('SET reason=NULL'),
+          ['sender@test.com', 'sender_quota_probe'],
+        );
+        expect(Logger.prototype.log).toHaveBeenCalledWith({
+          component: 'mail-worker',
+          event: 'mail_account_resumed',
+          account: 'sender@test.com',
+          automatic: true,
+          released: 1,
+        });
+      });
+
+      it('fuera de una prueba, un correo aceptado no libera bloqueados', async () => {
+        withProvider(null);
+
+        await processRow();
+
+        expect(query).not.toHaveBeenCalledWith(
+          expect.stringContaining('SET reason=NULL'),
+          expect.anything(),
+        );
+      });
+    });
+
     it('limpia adjuntos como máximo una vez al día', async () => {
       const cleanup = jest
         .spyOn(service as never, 'cleanupAttachments')

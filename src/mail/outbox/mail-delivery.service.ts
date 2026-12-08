@@ -15,6 +15,13 @@ import {
   RESET_TOKEN_PLACEHOLDER,
 } from './mail-payload.js';
 
+/**
+ * Motivo de una cuenta reanudada "a prueba" tras una pausa por buzón lleno
+ * (ver probeQuotaPausedAccounts): no está pausada, pero el siguiente
+ * resultado decide si vuelve a pausarse o si se libera todo lo bloqueado.
+ */
+const QUOTA_PROBE = 'sender_quota_probe';
+
 /** La fila ya no es de este worker (otro lease o reconcile): no se toca más. */
 export class MailLeaseLostError extends Error {}
 
@@ -77,6 +84,7 @@ export class MailDeliveryService {
         { category: 'expired', count: expiredEvidence },
         true,
       );
+    await this.probeQuotaPausedAccounts();
     await this.db
       .query(`UPDATE email_attempts a SET result='uncertain',category='worker_interrupted'
       FROM email_notifications n WHERE a.notification_id=n.id AND n.status='uncertain' AND a.result='sending'`);
@@ -96,6 +104,35 @@ export class MailDeliveryService {
       );
       this.lastCleanup = Date.now();
     }
+  }
+
+  /**
+   * Una cuenta pausada por buzón lleno (`sender_quota`) no se recuperaba
+   * sola: había que correr `mail-admin resume` y, mientras nadie lo hacía,
+   * los avisos vencían a las 24 h (en nov-2026 la cuenta pasó un mes pausada
+   * y se perdieron miles de avisos). Cada 15 min se reanuda a prueba con un
+   * solo correo bloqueado: si el buzón sigue lleno, ese envío la vuelve a
+   * pausar sin otra alerta; si sale, `finish` libera los demás.
+   */
+  private async probeQuotaPausedAccounts() {
+    await this.db.transaction(async (manager) => {
+      const probed: { account: string }[] = await manager.query(
+        `WITH changed AS (UPDATE email_provider_state SET paused=false,reason=$1,updated_at=now()
+        WHERE paused AND reason='sender_quota' AND updated_at<=now()-interval '15 minutes'
+        RETURNING account) SELECT * FROM changed`,
+        [QUOTA_PROBE],
+      );
+      for (const { account } of probed) {
+        await manager.query(
+          `UPDATE email_notifications SET status='pending',next_attempt_at=now(),updated_at=now()
+          WHERE id=(SELECT id FROM email_notifications
+            WHERE provider_account=$1 AND status='blocked' AND last_error_category='sender_quota' AND expires_at>now()
+            ORDER BY priority,created_at LIMIT 1)`,
+          [account],
+        );
+        this.event('mail_account_probe', { account });
+      }
+    });
   }
 
   private async cleanupAttachments() {
@@ -228,10 +265,11 @@ export class MailDeliveryService {
   ) {
     await this.db.transaction(async (manager) => {
       // Use the same lock order as claim: provider first, notification second.
-      await manager.query(
-        'SELECT account FROM email_provider_state WHERE account=$1 FOR UPDATE',
+      const [provider]: { reason?: string }[] = await manager.query(
+        'SELECT account,reason FROM email_provider_state WHERE account=$1 FOR UPDATE',
         [row.provider_account],
       );
+      const probing = provider?.reason === QUOTA_PROBE;
       const changed: { id: string }[] = await manager.query(
         `WITH changed AS (UPDATE email_notifications SET status=$3,
         last_error_category=$4,provider_message_id=$5,next_attempt_at=$6,lease_token=NULL,locked_until=NULL,updated_at=now(),
@@ -271,12 +309,36 @@ export class MailDeliveryService {
           WHERE provider_account=$1 AND status IN ('pending','retry_wait')`,
           [row.provider_account, category],
         );
-        if (paused.length)
+        // Una prueba fallida no es un bloqueo nuevo: la alerta ya se dio.
+        if (probing)
+          this.event('mail_account_probe_failed', {
+            category,
+            account: row.provider_account,
+          });
+        else if (paused.length)
           this.event(
             'mail_account_blocked',
             { category, account: row.provider_account },
             true,
           );
+      } else if (status === 'accepted' && probing) {
+        // El buzón ya tiene espacio: sale todo lo que siga vigente.
+        const released: { id: string }[] = await manager.query(
+          `WITH changed AS (UPDATE email_notifications SET status='pending',next_attempt_at=now(),updated_at=now()
+          WHERE provider_account=$1 AND status='blocked' AND last_error_category='sender_quota' AND expires_at>now()
+          RETURNING id) SELECT * FROM changed`,
+          [row.provider_account],
+        );
+        await manager.query(
+          `UPDATE email_provider_state SET reason=NULL,updated_at=now() WHERE account=$1 AND reason=$2`,
+          [row.provider_account, QUOTA_PROBE],
+        );
+        // Mismo evento que `mail-admin resume`: lo escucha la alerta de recuperación.
+        this.event('mail_account_resumed', {
+          account: row.provider_account,
+          automatic: true,
+          released: released.length,
+        });
       }
     });
     this.event(
