@@ -2303,6 +2303,9 @@ export class DashboardService {
       );
 
     const categories = sortedResponsibles.map((item) => item.name);
+    // Id de cada categoría (mismo orden), para abrir la lista filtrada: dos
+    // personas pueden llamarse igual.
+    const ids = sortedResponsibles.map((item) => item.id);
 
     const series = statusOrder
       .map((status) => ({
@@ -2324,6 +2327,7 @@ export class DashboardService {
       startDate,
       endDate,
       categories,
+      ids,
       series,
     };
   }
@@ -2496,6 +2500,8 @@ export class DashboardService {
         .leftJoin('evidence.zone', 'zone')
         .leftJoin('zone.area', 'area')
         .select(`COALESCE(area.name, 'Sin zona')`, 'areaName')
+        // Para abrir la lista filtrada desde la gráfica (como en zonas).
+        .addSelect('ARRAY_REMOVE(ARRAY_AGG(DISTINCT area.id), NULL)', 'areaIds')
         .addSelect('evidence.status', 'status')
         .addSelect('COUNT(*)', 'total')
         .where('evidence."manufacturingPlantId" = :manufacturingPlantId', {
@@ -2527,6 +2533,7 @@ export class DashboardService {
 
     type RawRow = {
       areaName: string;
+      areaIds: number[];
       status: string;
       total: string;
     };
@@ -2549,10 +2556,14 @@ export class DashboardService {
     const statusOrder = ['Abierto', 'En progreso', 'Cerrado', 'Cancelado'];
 
     const areaTotals = new Map<string, number>();
+    const idsByArea = new Map<string, Set<number>>();
 
     for (const row of rows) {
       const current = areaTotals.get(row.areaName) || 0;
       areaTotals.set(row.areaName, current + Number(row.total));
+      const ids = idsByArea.get(row.areaName) ?? new Set<number>();
+      for (const id of row.areaIds || []) ids.add(Number(id));
+      idsByArea.set(row.areaName, ids);
     }
 
     const orderedAreas = Array.from(areaTotals.entries())
@@ -2581,6 +2592,8 @@ export class DashboardService {
           id: areaNodeId(areaName),
           name: areaName,
           column: 0,
+          // Vacío en "Sin zona".
+          areaIds: [...idsByArea.get(areaName)].sort((a, b) => a - b),
         })),
       ...statusOrder
         .filter((statusName) => usedStatusNodeIds.has(statusNodeId(statusName)))

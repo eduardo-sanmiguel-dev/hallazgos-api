@@ -187,6 +187,44 @@ describe('Integración: dashboard', () => {
       },
     );
 
+    // Clic en una barra de responsables o en el diagrama de flujo: la lista
+    // de hallazgos con esos ids debe contar lo mismo que la gráfica.
+    it('responsables y diagrama de flujo traen ids que la lista cuenta igual', async () => {
+      const listCount = async (extra: Record<string, string>) =>
+        (
+          await e2e
+            .call(
+              'get',
+              `/evidences?${filters(extra)}&page=1&limit=1`,
+              e2e.tokens.general,
+            )
+            .expect(200)
+        ).body.count as number;
+
+      const { body: bars } = await get(
+        `assigned-responsibles-by-filters?${filters()}`,
+      );
+      expect(bars.ids).toHaveLength(bars.categories.length);
+      for (const [i, id] of bars.ids.entries())
+        for (const { name, data } of bars.series)
+          expect(
+            await listCount({ responsibleIds: String(id), statuses: name }),
+          ).toBe(data[i]);
+
+      const { body: sankey } = await get(`sankey-by-filters?${filters()}`);
+      const area = sankey.nodes.find((n: { column: number }) => n.column === 0);
+      expect(area.areaIds).toEqual([e2e.base.area.id]);
+      for (const link of sankey.links.filter(
+        (l: { from: string }) => l.from === area.id,
+      ))
+        expect(
+          await listCount({
+            areaIds: area.areaIds.join(','),
+            statuses: link.to.replace('status:', ''),
+          }),
+        ).toBe(link.weight);
+    });
+
     it('status-by-filters por área y por responsable', async () => {
       const byArea = await get(
         `status-by-filters?${filters({ areaIds: String(e2e.base.area.id) })}`,

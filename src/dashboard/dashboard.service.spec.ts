@@ -120,7 +120,12 @@ describe('DashboardService: reglas y resultados de reportes', () => {
     {
       method: 'findSankeyByFilters',
       rows: [
-        { areaName: 'Almacén', status: 'Abierto', total: '2' },
+        {
+          areaName: 'Almacén',
+          areaIds: ['5', 4],
+          status: 'Abierto',
+          total: '2',
+        },
         { areaName: 'Producción', status: 'Cerrado', total: '3' },
         { areaName: 'Vacía', status: 'Cancelado', total: '0' },
       ],
@@ -555,6 +560,8 @@ describe('DashboardService: reglas y resultados de reportes', () => {
     const result = await invoke('findAssignedResponsiblesByFilters');
     expect(result).toMatchObject({
       categories: ['Ana', 'Ana'],
+      // Mismo nombre, distinta persona: el id distingue a quién abrir.
+      ids: [2, 3],
       total: 7,
       series: [
         { name: 'Abierto', data: [0, 6] },
@@ -574,6 +581,13 @@ describe('DashboardService: reglas y resultados de reportes', () => {
       'Almacén',
       'Abierto',
       'Cerrado',
+    ]);
+    // Ids de la zona para abrir la lista (vacío si no vienen: "Sin zona").
+    expect(result.nodes.map((n) => n['areaIds'])).toEqual([
+      [],
+      [4, 5],
+      undefined,
+      undefined,
     ]);
   });
   it('las burbujas omiten ceros y estados sin datos', async () => {

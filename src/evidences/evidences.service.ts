@@ -16,6 +16,7 @@ import {
   type FindManyOptions,
   type FindOptionsWhere,
   In,
+  IsNull,
   LessThanOrEqual,
   Repository,
 } from 'typeorm';
@@ -137,6 +138,25 @@ const EMAIL_TYPE_LABELS: Record<string, string> = {
   cancel: 'cancelación',
   reassign: 'reasignación',
 };
+
+/**
+ * Filtro "Responsables" de la lista, el Excel y el PDF: los hallazgos donde
+ * esas personas son responsables y, si un hallazgo no tiene responsables,
+ * donde son supervisores. Es el mismo criterio de la gráfica "Hallazgos por
+ * responsable" del dashboard: antes la lista solo miraba responsables y, al
+ * llegar desde la gráfica, mostraba menos hallazgos de los que contaba.
+ */
+const responsibleOrSupervisorWhere = (
+  where: FindOptionsWhere<Evidence>,
+  userIds: number[],
+): FindOptionsWhere<Evidence>[] => [
+  { ...where, responsibles: { id: In(userIds) } },
+  {
+    ...where,
+    responsibles: { id: IsNull() },
+    supervisors: { id: In(userIds) },
+  },
+];
 
 @Injectable()
 export class EvidencesService {
@@ -1554,32 +1574,33 @@ export class EvidencesService {
       ...(uniqueAreaIds.length > 0 && { area: { id: In(uniqueAreaIds) } }),
     };
 
-    const options: FindManyOptions<Evidence> = {
-      where: {
-        //isActive: true,
-        ...(uniqueEvidenceIds.length > 0 && { id: In(uniqueEvidenceIds) }),
-        manufacturingPlant: {
-          id: In(manufacturingPlantsIds),
-          isActive: true,
-        },
-        ...(uniqueMainTypeIds.length > 0 && {
-          mainType: { id: In(uniqueMainTypeIds) },
-        }),
-        ...(uniqueSecondaryTypeIds.length > 0 && {
-          secondaryType: { id: In(uniqueSecondaryTypeIds) },
-        }),
-        ...(Object.keys(scopedZoneFilter).length > 0 && {
-          zone: scopedZoneFilter,
-        }),
-        ...(uniqueProcessIds.length > 0 && {
-          process: { id: In(uniqueProcessIds) },
-        }),
-        ...(uniqueResponsibleIds.length > 0 && {
-          responsibles: { id: In(uniqueResponsibleIds) },
-        }),
-        ...(uniqueStatuses.length > 0 && { status: In(uniqueStatuses) }),
-        ...(createdAtFilter && { createdAt: createdAtFilter }),
+    const where: FindOptionsWhere<Evidence> = {
+      //isActive: true,
+      ...(uniqueEvidenceIds.length > 0 && { id: In(uniqueEvidenceIds) }),
+      manufacturingPlant: {
+        id: In(manufacturingPlantsIds),
+        isActive: true,
       },
+      ...(uniqueMainTypeIds.length > 0 && {
+        mainType: { id: In(uniqueMainTypeIds) },
+      }),
+      ...(uniqueSecondaryTypeIds.length > 0 && {
+        secondaryType: { id: In(uniqueSecondaryTypeIds) },
+      }),
+      ...(Object.keys(scopedZoneFilter).length > 0 && {
+        zone: scopedZoneFilter,
+      }),
+      ...(uniqueProcessIds.length > 0 && {
+        process: { id: In(uniqueProcessIds) },
+      }),
+      ...(uniqueStatuses.length > 0 && { status: In(uniqueStatuses) }),
+      ...(createdAtFilter && { createdAt: createdAtFilter }),
+    };
+
+    const options: FindManyOptions<Evidence> = {
+      where: uniqueResponsibleIds.length
+        ? responsibleOrSupervisorWhere(where, uniqueResponsibleIds)
+        : where,
       relations: this.relations,
       order: buildFindOrder(
         EVIDENCE_SORT_COLUMNS,
@@ -1729,7 +1750,9 @@ export class EvidencesService {
 
     // Con filtro de responsables, la columna muestra solo esos (antes los
     // recortaba el mismo JOIN filtrado; igual que el Excel).
-    const { responsibles } = options.where as FindOptionsWhere<Evidence>;
+    const [{ responsibles }] = [
+      options.where,
+    ].flat() as FindOptionsWhere<Evidence>[];
     // Una tras otra, como findOne.
     for (const relation of EVIDENCE_COLLECTIONS) {
       const rows = await this.evidenceRepository.find({

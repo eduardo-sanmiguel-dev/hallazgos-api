@@ -433,6 +433,48 @@ describe('E2E: hallazgos', () => {
   });
 
   describe('listas y descargas', () => {
+    // Mismo criterio que la gráfica "Hallazgos por responsable": un hallazgo
+    // sin responsables cuenta para su supervisor. Antes la lista solo miraba
+    // responsables y, al llegar desde la gráfica, mostraba menos.
+    it('el filtro de responsables incluye lo que supervisan sin responsable', async () => {
+      const { supervisor, general } = e2e.base.users;
+      const noResponsible = await saveEvidence(e2e.dataSource, e2e.base, {
+        supervisors: [supervisor],
+        responsibles: [],
+      });
+      const withOtherResponsible = await saveEvidence(
+        e2e.dataSource,
+        e2e.base,
+        { supervisors: [supervisor], responsibles: [general] },
+      );
+      const asResponsible = await saveEvidence(e2e.dataSource, e2e.base, {
+        supervisors: [],
+        responsibles: [supervisor],
+      });
+      const ids = [noResponsible, withOtherResponsible, asResponsible]
+        .map(({ id }) => id)
+        .join(',');
+
+      const { body } = await e2e
+        .call(
+          'get',
+          `/evidences?ids=${ids}&responsibleIds=${supervisor.id}&page=1&limit=100`,
+          e2e.tokens.general,
+        )
+        .expect(200);
+
+      expect(body.count).toBe(2);
+      const byId = new Map(
+        body.data.map((e: { id: number; responsibles: { id: number }[] }) => [
+          e.id,
+          e.responsibles.map((r) => r.id),
+        ]),
+      );
+      expect(byId.get(noResponsible.id)).toEqual([]);
+      expect(byId.get(asResponsible.id)).toEqual([supervisor.id]);
+      expect(byId.has(withOtherResponsible.id)).toBe(false);
+    });
+
     it('la lista solo trae hallazgos de las plantas del usuario', async () => {
       await saveEvidence(e2e.dataSource, e2e.base, {
         manufacturingPlant: e2e.base.plants.manizales,
@@ -482,11 +524,17 @@ describe('E2E: hallazgos', () => {
         });
       const expected = async (responsibleId?: number) => {
         const [{ total }] = await e2e.dataSource.query(
-          `SELECT count(DISTINCT e.id)::int AS total
+          // Responsable o, sin responsables, supervisor (como la gráfica).
+          `SELECT count(*)::int AS total
              FROM evidence e
-             LEFT JOIN evidence_responsibles_user r ON r."evidenceId" = e.id
             WHERE e."manufacturingPlantId" = $1
-              AND ($2::int IS NULL OR r."userId" = $2)`,
+              AND ($2::int IS NULL
+                OR EXISTS (SELECT 1 FROM evidence_responsibles_user r
+                            WHERE r."evidenceId" = e.id AND r."userId" = $2)
+                OR (NOT EXISTS (SELECT 1 FROM evidence_responsibles_user r
+                                 WHERE r."evidenceId" = e.id)
+                    AND EXISTS (SELECT 1 FROM evidence_supervisors_user s
+                                 WHERE s."evidenceId" = e.id AND s."userId" = $2)))`,
           [plants.tepotzotlan.id, responsibleId ?? null],
         );
         return total as number;

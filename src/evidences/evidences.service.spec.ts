@@ -1748,7 +1748,16 @@ describe('EvidencesService', () => {
         statuses: 'Cerrado, Abierto',
       });
 
-      const w = where() as Record<string, Record<string, unknown>>;
+      // Con responsables, dos ramas: responsable, o supervisor sin responsables.
+      const [w, asSupervisor] = where() as unknown as Record<
+        string,
+        Record<string, unknown>
+      >[];
+      expect((asSupervisor.responsibles.id as FindOperator<unknown>).type).toBe(
+        'isNull',
+      );
+      expect(operand(asSupervisor.supervisors.id)).toEqual([14, 13]);
+      expect(asSupervisor.status).toBe(w.status);
       expect(operand(w.id)).toEqual([5, 6]);
       expect(operand(w.mainType.id)).toEqual([1, 2]);
       expect(operand(w.secondaryType.id)).toEqual([4, 3]);
