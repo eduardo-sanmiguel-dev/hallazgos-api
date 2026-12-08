@@ -271,6 +271,56 @@ describe('Mail outbox: real PostgreSQL, controlled SMTP transport', () => {
       'pending',
     ]);
   });
+  // Producción, 7-dic-2026: con la cuenta pausada, los avisos nuevos entraban
+  // como `blocked` sin categoría y la reanudación automática no los tomaba
+  // (ni como prueba ni al liberar): vencían a las 24 h.
+  it('la reanudación automática también suelta los avisos creados durante la pausa', async () => {
+    sendMail.mockRejectedValueOnce({
+      responseCode: 554,
+      response: 'STOREDRV.Submission.Exception:QuotaExceededException',
+    });
+    await delivery.process(await pending());
+    const createdDuringPause = async () => {
+      await db.transaction((manager) => mail.withOutbox(manager, render));
+      const [created] = await db.query(
+        `SELECT id,status,last_error_category FROM email_notifications
+        WHERE last_error_category IS NULL ORDER BY created_at DESC LIMIT 1`,
+      );
+      return created;
+    };
+    const first = await createdDuringPause();
+    expect(first).toMatchObject({
+      status: 'blocked',
+      last_error_category: null,
+    });
+    // Otro bloqueo (remitente cambiado) sigue esperando revisión.
+    const review = await pending();
+    await db.query(
+      `UPDATE email_notifications SET status='blocked',last_error_category='sender_changed' WHERE id=$1`,
+      [review],
+    );
+    await db.query(
+      `UPDATE email_provider_state SET updated_at=now()-interval '16 minutes',next_send_at=now()`,
+    );
+
+    await delivery.reconcile();
+    const [probe] = await delivery.due();
+    expect(probe).toBeDefined();
+    await delivery.process(probe.id);
+
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'mail_account_resumed',
+        automatic: true,
+        released: 1,
+      }),
+    );
+    const blocked = await db.query(
+      `SELECT id FROM email_notifications WHERE status='blocked'`,
+    );
+    expect(blocked.map((r: { id: string }) => r.id)).toEqual([review]);
+    expect(first.id).toBeDefined();
+  });
   it('keeps an interrupted send uncertain after reboot and recovers untouched pending mail', async () => {
     const id = await pending();
     await delivery.claim(id);

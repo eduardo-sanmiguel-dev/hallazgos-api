@@ -21,6 +21,14 @@ import {
  * resultado decide si vuelve a pausarse o si se libera todo lo bloqueado.
  */
 const QUOTA_PROBE = 'sender_quota_probe';
+/**
+ * Bloqueados por el buzón lleno: los que estaban en cola al pausarse
+ * (`sender_quota`) y los creados durante la pausa, que entran como `blocked`
+ * sin categoría (mail-outbox.service). Sin los segundos, la reanudación
+ * automática no soltaba los avisos creados mientras la cuenta estaba pausada.
+ */
+const QUOTA_BLOCKED =
+  "COALESCE(last_error_category,'sender_quota')='sender_quota'";
 
 /** La fila ya no es de este worker (otro lease o reconcile): no se toca más. */
 export class MailLeaseLostError extends Error {}
@@ -126,7 +134,7 @@ export class MailDeliveryService {
         await manager.query(
           `UPDATE email_notifications SET status='pending',next_attempt_at=now(),updated_at=now()
           WHERE id=(SELECT id FROM email_notifications
-            WHERE provider_account=$1 AND status='blocked' AND last_error_category='sender_quota' AND expires_at>now()
+            WHERE provider_account=$1 AND status='blocked' AND ${QUOTA_BLOCKED} AND expires_at>now()
             ORDER BY priority,created_at LIMIT 1)`,
           [account],
         );
@@ -325,7 +333,7 @@ export class MailDeliveryService {
         // El buzón ya tiene espacio: sale todo lo que siga vigente.
         const released: { id: string }[] = await manager.query(
           `WITH changed AS (UPDATE email_notifications SET status='pending',next_attempt_at=now(),updated_at=now()
-          WHERE provider_account=$1 AND status='blocked' AND last_error_category='sender_quota' AND expires_at>now()
+          WHERE provider_account=$1 AND status='blocked' AND ${QUOTA_BLOCKED} AND expires_at>now()
           RETURNING id) SELECT * FROM changed`,
           [row.provider_account],
         );

@@ -601,7 +601,7 @@ describe('MailDeliveryService', () => {
 
         expect(query).toHaveBeenCalledWith(
           expect.stringMatching(
-            /last_error_category='sender_quota' AND expires_at>now\(\)\s+RETURNING id/,
+            /COALESCE\(last_error_category,'sender_quota'\)='sender_quota' AND expires_at>now\(\)\s+RETURNING id/,
           ),
           ['sender@test.com'],
         );
