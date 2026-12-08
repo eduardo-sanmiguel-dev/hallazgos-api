@@ -152,4 +152,56 @@ describe('E2E: inspecciones de extintores', () => {
       countMatching(queries, /^UPDATE "extinguisher_inspection_evaluations"/i),
     ).toBe(1);
   });
+
+  // La lista solo muestra cuántas evaluaciones hay: antes las traía todas
+  // (con un join de uno a muchos que obligaba a TypeORM a una consulta
+  // DISTINCT para paginar).
+  it('la lista cuenta las evaluaciones activas sin traerlas y pagina en una consulta', async () => {
+    const created = await e2e
+      .call('post', '/extinguisher-inspections', eppUser)
+      .send({
+        manufacturingPlantId: 1,
+        evaluations: [1, 2, 3].map((n) =>
+          evaluation({ extinguisherNumber: `L-${n}` }),
+        ),
+      })
+      .expect(201);
+    // Una desactivada (al editar quedan 2 activas de 5).
+    await e2e
+      .call('patch', `/extinguisher-inspections/${created.body.id}`, eppUser)
+      .send({
+        evaluations: [1, 2].map((n) =>
+          evaluation({ extinguisherNumber: `M-${n}` }),
+        ),
+      })
+      .expect(200);
+
+    const list = (page: number) =>
+      e2e
+        .call(
+          'get',
+          `/extinguisher-inspections?manufacturingPlantId=1&page=${page}&limit=1`,
+          e2e.tokens.general,
+        )
+        .expect(200);
+    let first;
+    const queries = await recordQueries(async () => {
+      first = await list(1);
+    });
+
+    // Más recientes primero: la recién creada.
+    expect(first.body.data).toHaveLength(1);
+    expect(first.body.data[0]).toMatchObject({
+      id: created.body.id,
+      evaluationsCount: 2,
+    });
+    expect(first.body.data[0]).not.toHaveProperty('evaluations');
+    expect(countMatching(queries, /"distinctAlias"/)).toBe(0);
+
+    // Las páginas no repiten ni saltan inspecciones.
+    const ids = [];
+    for (let page = 1; page <= first.body.count; page++)
+      ids.push(...(await list(page)).body.data.map(({ id }) => id));
+    expect(new Set(ids).size).toBe(first.body.count);
+  });
 });

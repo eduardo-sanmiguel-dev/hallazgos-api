@@ -184,6 +184,39 @@ describe('GET /extinguisher-inspections/download/file/:id (Excel)', () => {
     expect(sheet.cell('B36').value()).not.toBe('Ubicación 28');
   });
 
+  // xlsx-populate crea un estilo (con fuente, relleno y borde) por cada celda
+  // que se estiliza: con 122 extintores eran miles de estilos iguales y la
+  // descarga tardaba 0.5-0.9 s en el servidor. Ahora las celdas iguales
+  // comparten uno.
+  it('con muchos extintores las filas comparten estilos y conservan el formato', async () => {
+    const many = Array.from({ length: 122 }, (_, i) =>
+      row(i + 1, { observations: i % 2 ? 'Sin novedad' : '' }),
+    );
+    const { sheets } = await download(many);
+    const [sheet] = sheets;
+
+    const styleIds = new Set<number>();
+    for (let r = 9; r <= 130; r++)
+      for (let c = 2; c <= 19; c++)
+        styleIds.add(
+          (sheet.cell(r, c) as unknown as { _styleId: number })._styleId,
+        );
+    expect(styleIds.size).toBeLessThan(60);
+
+    // Una fila agregada se ve como las de la plantilla.
+    for (const ref of ['C100', 'R100']) {
+      expect(sheet.cell(ref).style('horizontalAlignment')).toBe('center');
+      expect(sheet.cell(ref).style('wrapText')).toBe(true);
+    }
+    expect(sheet.cell('B100').style('border')).toEqual(
+      sheet.cell('B34').style('border'),
+    );
+    expect(sheet.cell('I100').style('fontColor')).toEqual(
+      sheet.cell('I9').style('fontColor'),
+    );
+    expect(sheet.cell('B130').value()).toBe('Ubicación 122');
+  });
+
   it('ajusta la altura de la fila cuando las observaciones son largas', async () => {
     const longText = 'Observación muy larga que no cabe en una línea. '.repeat(
       6,

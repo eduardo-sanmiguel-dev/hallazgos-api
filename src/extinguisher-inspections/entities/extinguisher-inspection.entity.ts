@@ -53,4 +53,7 @@ export class ExtinguisherInspection {
       extinguisherInspectionEvaluation.extinguisherInspection,
   )
   evaluations: Relation<ExtinguisherInspectionEvaluation[]>;
+
+  // Solo en la lista: evaluaciones activas, contadas en SQL (no es columna).
+  evaluationsCount?: number;
 }

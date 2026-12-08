@@ -152,11 +152,18 @@ export class ExtinguisherInspectionsService {
         'manufacturingPlant',
       )
       .leftJoinAndSelect('extinguisherInspection.responsible', 'responsible')
-      .leftJoinAndSelect(
+      // La lista solo muestra cuántas evaluaciones activas hay: se cuentan en
+      // SQL. Antes se traían todas (~370 filas completas para una página de
+      // 6) y, por ser un join de uno a muchos, TypeORM agregaba una consulta
+      // DISTINCT para paginar. Las evaluaciones se cargan al abrir una.
+      .loadRelationCountAndMap(
+        'extinguisherInspection.evaluationsCount',
         'extinguisherInspection.evaluations',
         'evaluations',
-        'evaluations.isActive = :evaluationIsActive',
-        { evaluationIsActive: true },
+        (qb) =>
+          qb.andWhere('evaluations.isActive = :evaluationIsActive', {
+            evaluationIsActive: true,
+          }),
       )
       .where('extinguisherInspection.isActive = :isActive', { isActive: true })
       .andWhere('manufacturingPlant.id IN (:...allowedPlantIds)', {
@@ -222,7 +229,8 @@ export class ExtinguisherInspectionsService {
     const limitNumber = Number(limit);
 
     if (limitNumber !== -1) {
-      queryBuilder.skip((Number(page) - 1) * limitNumber).take(limitNumber);
+      // Solo joins de muchos a uno: LIMIT/OFFSET directos, en una consulta.
+      queryBuilder.offset((Number(page) - 1) * limitNumber).limit(limitNumber);
     }
 
     const [data, count] = await queryBuilder.getManyAndCount();

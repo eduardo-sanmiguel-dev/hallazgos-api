@@ -25,6 +25,7 @@ const CHAINABLE = [
   'take',
   'limit',
   'offset',
+  'loadRelationCountAndMap',
   'setParameter',
   'setParameters',
   'withDeleted',

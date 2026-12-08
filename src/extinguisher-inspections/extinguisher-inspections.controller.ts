@@ -15,6 +15,7 @@ import {
 import { EppAccessGuard } from '../shared/guards/epp-access.guard.js';
 
 import XlsxPopulate from 'xlsx-populate';
+import { traced } from '../shared/tracing/traced.js';
 import type { Response } from 'express';
 
 import {
@@ -69,6 +70,33 @@ export class ExtinguisherInspectionsController {
   @Get('download/file/:id')
   async downloadFile(@Param('id') id: string, @Res() res: Response) {
     const inspection = await this.extinguisherInspectionsService.findOne(+id);
+    // Span propio: armar el Excel era tiempo sin explicar en la traza.
+    const fileBuffer = await traced(
+      'excel.build',
+      { 'excel.rows': inspection.evaluations.length },
+      () => this.buildExcel(inspection),
+    );
+    const fileName =
+      await this.extinguisherInspectionsService.getDownloadFileName(
+        inspection.id,
+      );
+
+    res.setHeader(
+      'Content-Disposition',
+      buildAttachmentContentDisposition(fileName),
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+
+    return res.send(fileBuffer);
+  }
+
+  /** Formato RGOSGSST49 de una inspección, desde la plantilla. */
+  private async buildExcel(
+    inspection: Awaited<ReturnType<ExtinguisherInspectionsService['findOne']>>,
+  ): Promise<Buffer> {
     // El LEFT JOIN de findOne siempre trae la lista (vacía si no hay).
     const evaluations = inspection.evaluations;
 
@@ -213,46 +241,83 @@ export class ExtinguisherInspectionsController {
       const endDynamicRow = startRow + rowsToPrepare - 1;
 
       // xlsx-populate en este proyecto no expone insertAndCopyDown,
-      // por lo que replicamos formato de la fila plantilla hacia abajo.
+      // por lo que replicamos la altura de la fila plantilla hacia abajo.
       if (endDynamicRow > templateEndRow) {
         const templateRowHeight = sheet.row(templateEndRow).height();
-        const styleKeys = [
-          'bold',
-          'italic',
-          'underline',
-          'fontColor',
-          'fontFamily',
-          'fontSize',
-          'fill',
-          'horizontalAlignment',
-          'verticalAlignment',
-          'wrapText',
-          'numberFormat',
-          'border',
-        ] as const;
 
         for (let row = templateEndRow + 1; row <= endDynamicRow; row++) {
           if (templateRowHeight !== undefined) {
             sheet.row(row).height(templateRowHeight);
           }
-
-          for (let col = 2; col <= 19; col++) {
-            const sourceCell = sheet.cell(templateEndRow, col);
-            const targetCell = sheet.cell(row, col);
-
-            for (const styleKey of styleKeys) {
-              const styleValue = sourceCell.style(styleKey);
-              if (styleValue !== undefined) {
-                targetCell.style(styleKey, styleValue);
-              }
-            }
-          }
         }
       }
 
+      // Estilo de las filas de datos: el de su fila en la plantilla (las
+      // agregadas, el de la última), con el color y negritas de la primera
+      // (no heredar colores del footer, p. ej. rojo) y, con evaluación, EXTINTOR
+      // Nº y observaciones centrados (en las agregadas el formato es una copia).
+      // Las celdas con el mismo resultado comparten un estilo: xlsx-populate
+      // crea uno nuevo (con su fuente, relleno y borde) por cada celda que se
+      // estiliza, y antes eran miles de estilos iguales para una inspección
+      // de 122 extintores (lento de armar, de comprimir y de abrir en Excel).
+      // Ids de estilo de la plantilla, leídos antes de cambiar ninguno (datos
+      // internos de xlsx-populate, como _mergeCells): el estilo ya editado en
+      // memoria si lo hay, si no el del archivo.
+      const styleIdOf = (cell: unknown) => {
+        const { _style, _styleId } = cell as {
+          _style?: { id: () => number };
+          _styleId?: number;
+        };
+        return _style ? _style.id() : _styleId;
+      };
+      const templateStyleIds = Array.from(
+        { length: templateCapacity },
+        (_, rowIdx) =>
+          Array.from({ length: 18 }, (_, colIdx) =>
+            styleIdOf(sheet.cell(startRow + rowIdx, 2 + colIdx)),
+          ),
+      );
+      const sharedStyles = new Map<string, unknown>();
+      const dataStyle = (
+        sourceStyleId: number | undefined,
+        col: number,
+        centered: boolean,
+      ) => {
+        const key = `${sourceStyleId}:${col}:${centered}`;
+        let style = sharedStyles.get(key);
+
+        if (!style) {
+          const base = dataBaseFontColorByColumn[col - 2];
+          const created = (workbook as any)
+            .styleSheet()
+            .createStyle(sourceStyleId);
+          created.style('fontColor', base.fontColor ?? '000000');
+          // bold siempre es booleano en xlsx-populate.
+          created.style('bold', base.bold);
+          if (centered) {
+            created.style('horizontalAlignment', 'center');
+            created.style('verticalAlignment', 'center');
+            created.style('wrapText', true);
+          }
+          style = created;
+          sharedStyles.set(key, style);
+        }
+
+        return style;
+      };
+
       for (let row = startRow; row <= endDynamicRow; row++) {
+        const sourceRow = Math.min(row, templateEndRow) - startRow;
+        const hasEvaluation = row - startRow < evaluations.length;
+
         for (let col = 2; col <= 19; col++) {
-          sheet.cell(row, col).value(null);
+          const cell = sheet.cell(row, col);
+          const centered = hasEvaluation && (col === 3 || col === 18);
+
+          cell.value(null);
+          (cell as any).style(
+            dataStyle(templateStyleIds[sourceRow][col - 2], col, centered),
+          );
         }
       }
 
@@ -294,16 +359,6 @@ export class ExtinguisherInspectionsController {
             ),
           );
         sheet.cell(`R${currentRow}`).value(evaluation.observations || '');
-
-        // EXTINTOR Nº y observaciones siempre centrados, sin depender de la
-        // plantilla (en las filas agregadas el formato es una copia).
-        for (const column of ['C', 'R']) {
-          sheet.cell(`${column}${currentRow}`).style({
-            horizontalAlignment: 'center',
-            verticalAlignment: 'center',
-            wrapText: true,
-          });
-        }
 
         // La plantilla tiene filas de altura fija (una línea) y Excel no las
         // reajusta al abrir: textos largos con "ajustar texto" (ej. tipo
@@ -391,40 +446,9 @@ export class ExtinguisherInspectionsController {
         '_xlnm.Print_Area',
         sheet.range(`A1:S${footerTargetRow}`),
       );
-
-      // Evita que queden colores heredados del footer (ej. rojo en fila 36).
-      for (let row = startRow; row <= endDynamicRow; row++) {
-        for (const colorByColumn of dataBaseFontColorByColumn) {
-          const target = sheet.cell(row, colorByColumn.col);
-
-          if (colorByColumn.fontColor !== undefined) {
-            target.style('fontColor', colorByColumn.fontColor);
-          } else {
-            target.style('fontColor', '000000');
-          }
-
-          // bold siempre es booleano en xlsx-populate.
-          target.style('bold', colorByColumn.bold);
-        }
-      }
     }
 
-    const fileBuffer = await workbook.outputAsync();
-    const fileName =
-      await this.extinguisherInspectionsService.getDownloadFileName(
-        inspection.id,
-      );
-
-    res.setHeader(
-      'Content-Disposition',
-      buildAttachmentContentDisposition(fileName),
-    );
-    res.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    );
-
-    return res.send(fileBuffer);
+    return workbook.outputAsync() as Promise<Buffer>;
   }
 
   @Get(':id')

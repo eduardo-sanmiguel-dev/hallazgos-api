@@ -163,6 +163,25 @@ describe('ExtinguisherInspectionsService', () => {
       qb().getMany.mockResolvedValue([]);
 
       await expect(as(async () => service.findAll({}))).resolves.toEqual([]);
+      // Cuenta las evaluaciones activas en vez de traerlas.
+      expect(qb().leftJoinAndSelect).not.toHaveBeenCalledWith(
+        'extinguisherInspection.evaluations',
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+      );
+      const [property, relation, , condition] =
+        qb().loadRelationCountAndMap.mock.calls[0];
+      expect([property, relation]).toEqual([
+        'extinguisherInspection.evaluationsCount',
+        'extinguisherInspection.evaluations',
+      ]);
+      const countQuery = { andWhere: jest.fn() };
+      condition(countQuery as never);
+      expect(countQuery.andWhere).toHaveBeenCalledWith(
+        'evaluations.isActive = :evaluationIsActive',
+        { evaluationIsActive: true },
+      );
       expect(qb().where).toHaveBeenCalledWith(
         'extinguisherInspection.isActive = :isActive',
         { isActive: true },
@@ -241,7 +260,7 @@ describe('ExtinguisherInspectionsService', () => {
       );
     });
 
-    it('paginado aplica skip/take; limit -1 trae todo', async () => {
+    it('paginado con LIMIT/OFFSET; limit -1 trae todo', async () => {
       qb().getManyAndCount.mockResolvedValue([[], 7]);
 
       await expect(
@@ -250,12 +269,13 @@ describe('ExtinguisherInspectionsService', () => {
         data: [],
         count: 7,
       });
-      expect(qb().skip).toHaveBeenCalledWith(5);
-      expect(qb().take).toHaveBeenCalledWith(5);
-
-      qb().skip.mockClear();
-      await as(async () => service.findAll({ page: 1, limit: -1 }));
+      expect(qb().offset).toHaveBeenCalledWith(5);
+      expect(qb().limit).toHaveBeenCalledWith(5);
       expect(qb().skip).not.toHaveBeenCalled();
+
+      qb().offset.mockClear();
+      await as(async () => service.findAll({ page: 1, limit: -1 }));
+      expect(qb().offset).not.toHaveBeenCalled();
     });
 
     it('ordena en la BD: más recientes por omisión, o la columna pedida', async () => {
