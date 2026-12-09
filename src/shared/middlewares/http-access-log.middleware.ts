@@ -16,6 +16,11 @@ const USER_AGENT_MAX = 200;
  * una petición. Sin ellos, en dic-2026 un script que descargaba todos los
  * hallazgos cada 30 min solo se distinguía por su IP. Nunca el correo ni el
  * token: solo el id.
+ *
+ * `sec_fetch_site`: los navegadores mandan solos la cabecera Sec-Fetch-Site
+ * (la app no puede quitarla); un script no, salvo a propósito. Por ahora solo
+ * se registra ("missing" si no llega) para ver si algún usuario real llega
+ * sin ella (p. ej. iPhone con iOS 16.3 o anterior) antes de exigirla.
  */
 export const httpAccessLog =
   (logger: Pick<OpenObserveLogger, 'ship'>) =>
@@ -40,6 +45,9 @@ export const httpAccessLog =
         status,
         duration_ms: durationMs,
         ip: req.ip,
+        sec_fetch_site: String(
+          req.headers?.['sec-fetch-site'] ?? 'missing',
+        ).slice(0, 20),
         ...(req.user?.id ? { user_id: req.user.id } : {}),
         ...(req.headers?.['user-agent']
           ? { user_agent: req.headers['user-agent'].slice(0, USER_AGENT_MAX) }

@@ -42,6 +42,19 @@ describe('httpAccessLog', () => {
       status: 200,
       duration_ms: expect.any(Number),
       ip: '10.0.0.1',
+      sec_fetch_site: 'missing',
+    });
+  });
+
+  it('registra la marca del navegador (Sec-Fetch-Site) para distinguir scripts', () => {
+    const { finish } = run({
+      originalUrl: '/api/v1/evidences',
+      headers: { 'sec-fetch-site': 'same-site' },
+    });
+    finish();
+
+    expect(ship.mock.calls[0][0]).toMatchObject({
+      sec_fetch_site: 'same-site',
     });
   });
 
