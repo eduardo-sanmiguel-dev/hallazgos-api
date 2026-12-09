@@ -272,6 +272,7 @@ describe('DashboardController: caché de las gráficas por filtros', () => {
     get: async (key) => store.get(key) ?? null,
     set: async (key, value) => store.set(key, value),
     incr: async () => 1,
+    expire: async () => 1,
     quit: async () => 'OK',
   };
   const filters = {

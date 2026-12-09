@@ -35,6 +35,10 @@ const memoryClient = () => {
       store.set(key, String(next));
       return next;
     }),
+    expire: jest.fn(async (key: string, seconds: number) => {
+      ttl.set(key, seconds);
+      return 1;
+    }),
     quit: jest.fn(async () => 'OK'),
   };
   return client;
@@ -57,6 +61,36 @@ describe('CacheService', () => {
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
   });
   afterEach(() => warn.mockRestore());
+
+  describe('increment (contadores de límites)', () => {
+    it('suma y pone el vencimiento solo la primera vez', async () => {
+      expect(await cache.increment('ratelimit:x', 120)).toBe(1);
+      expect(await cache.increment('ratelimit:x', 999)).toBe(2);
+      await flush();
+
+      expect(client.expire).toHaveBeenCalledTimes(1);
+      expect(client.ttl.get('ratelimit:x')).toBe(120);
+    });
+
+    it('si Redis falla devuelve null y avisa', async () => {
+      client.incr.mockRejectedValueOnce(new Error('timeout'));
+
+      expect(await cache.increment('ratelimit:x', 60)).toBeNull();
+      expect(warn).toHaveBeenCalled();
+    });
+
+    it('si falla el vencimiento igual cuenta (la llave lleva su ventana)', async () => {
+      client.expire.mockRejectedValueOnce(new Error('timeout'));
+
+      expect(await cache.increment('ratelimit:x', 60)).toBe(1);
+      await flush();
+      expect(warn).toHaveBeenCalled();
+    });
+
+    it('sin Redis configurado devuelve null', async () => {
+      expect(await new CacheService(config()).increment('x', 60)).toBeNull();
+    });
+  });
 
   it('la primera vez consulta y guarda; la siguiente responde del caché', async () => {
     const load = jest.fn(async () => ({ zones: [{ id: 1 }] }));

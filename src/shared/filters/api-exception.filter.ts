@@ -56,14 +56,19 @@ const FRAMEWORK_MESSAGES: Record<number, string> = {
 const JSON_PARSE_ERROR =
   /in JSON at position \d+|Unexpected end of JSON input|is not valid JSON/;
 
-const isFrameworkMessage = (status: number, message: string) =>
+const isFrameworkMessage = (
+  status: number,
+  message: string,
+  code: string | undefined,
+) =>
   message === STATUS_CODES[status] ||
   (status === HttpStatus.BAD_REQUEST && JSON_PARSE_ERROR.test(message)) ||
   message === 'Forbidden resource' ||
   /^Cannot (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /.test(message) ||
   /^Validation failed/.test(message) ||
   /^ThrottlerException/.test(message) ||
-  status === HttpStatus.TOO_MANY_REQUESTS;
+  // Un 429 con código propio (límites por usuario) trae su texto en español.
+  (status === HttpStatus.TOO_MANY_REQUESTS && !code);
 
 // Fotos de evidencia: multer responde 413 "File too large" sobre el límite.
 const PHOTO_TOO_LARGE = 'La foto pesa más de 2 MB.';
@@ -151,7 +156,10 @@ const describeHttpException = (exception: HttpException): Described => {
     message = UPLOAD_INTERRUPTED;
   } else if (UPLOAD_ERROR.test(rawMessage)) {
     message = UPLOAD_FAILED;
-  } else if (!rawMessage || isFrameworkMessage(statusCode, rawMessage)) {
+  } else if (
+    !rawMessage ||
+    isFrameworkMessage(statusCode, rawMessage, body.code)
+  ) {
     message = FRAMEWORK_MESSAGES[statusCode] ?? FRAMEWORK_MESSAGES[400];
   }
 

@@ -1,4 +1,4 @@
-import { Logger, UnauthorizedException } from '@nestjs/common';
+import { HttpStatus, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import * as argon2 from 'argon2';
@@ -16,6 +16,7 @@ import {
   runInRequest,
 } from '../../test/utils/index.js';
 import { MailService } from '../mail/mail.service.js';
+import { RateLimitService } from '../shared/rate-limit/rate-limit.service.js';
 import { User } from '../users/entities/user.entity.js';
 import { AuthService } from './auth.service.js';
 import { isCurrentSession, JwtService, TOKEN_PURPOSE } from './jwt.service.js';
@@ -31,6 +32,7 @@ describe('AuthService', () => {
   let service: AuthService;
   let users: RepositoryMock<User>;
   let mail: jest.Mocked<MailService>;
+  let rateLimit: jest.Mocked<RateLimitService>;
   let jwtService: JwtService;
   let passwordHash: string;
   // "Tabla" de usuarios: findOne busca por email o id (y activos);
@@ -48,12 +50,15 @@ describe('AuthService', () => {
         JwtService,
         { provide: ConfigService, useValue: config },
         mockProvider(MailService),
+        mockProvider(RateLimitService),
       ],
     });
     service = testing.service;
     users = testing.repository(User);
     mail = testing.get(MailService);
     mail.sendForgotPassword.mockResolvedValue(undefined);
+    rateLimit = testing.get(RateLimitService);
+    rateLimit.consume.mockResolvedValue(null);
     jwtService = testing.moduleRef.get(JwtService);
 
     users.findOne.mockImplementation(async ({ where }) => {
@@ -222,6 +227,44 @@ describe('AuthService', () => {
       ).rejects.toThrow(
         new UnauthorizedException('Usuario no tiene plantas asignadas'),
       );
+    });
+
+    it('cuenta los inicios de sesión de la cuenta por día de México', async () => {
+      await login('persona@hallazgos.test', 'Clave-correcta-1');
+
+      expect(rateLimit.consume).toHaveBeenCalledWith('login', 7, [
+        { limit: 10, windowSeconds: 86_400, offsetSeconds: -21_600 },
+      ]);
+    });
+
+    it('pasado el máximo del día responde 429 con su código y no da sesión', async () => {
+      rateLimit.consume.mockResolvedValue({
+        rule: { limit: 10, windowSeconds: 86_400 },
+        count: 11,
+        retryAfter: 3600,
+      });
+
+      const error = await login('persona@hallazgos.test', 'Clave-correcta-1')
+        .then(() => null)
+        .catch((e) => e);
+
+      expect(error.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+      expect(error.getResponse()).toEqual({
+        code: 'TOO_MANY_REQUESTS',
+        message: expect.stringContaining('máximo de inicios de sesión'),
+      });
+    });
+
+    it('los intentos fallidos no cuentan (nadie puede bloquear una cuenta ajena)', async () => {
+      await expect(
+        login('persona@hallazgos.test', 'Clave-incorrecta'),
+      ).rejects.toThrow(UnauthorizedException);
+      table = [person({ manufacturingPlants: [] })];
+      await expect(
+        login('persona@hallazgos.test', 'Clave-correcta-1'),
+      ).rejects.toThrow(UnauthorizedException);
+
+      expect(rateLimit.consume).not.toHaveBeenCalled();
     });
 
     it('sin la contraseña correcta no revela que al usuario le faltan plantas', async () => {

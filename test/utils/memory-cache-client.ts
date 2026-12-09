@@ -12,6 +12,7 @@ export const memoryCacheClient = () => {
       store.set(key, String(next));
       return next;
     },
+    expire: async () => 1,
     quit: async () => 'OK',
   };
   return client;

@@ -53,6 +53,7 @@ export interface CacheClient {
     seconds: number,
   ): Promise<unknown>;
   incr(key: string): Promise<number>;
+  expire(key: string, seconds: number): Promise<unknown>;
   quit(): Promise<unknown>;
 }
 
@@ -169,6 +170,28 @@ export class CacheService implements OnModuleDestroy {
           .catch((error) => this.warn('invalidar', error)),
       ),
     );
+  }
+
+  /**
+   * Suma 1 al contador `key` y devuelve el total; el contador vence en
+   * `ttlSeconds`. Sin Redis (o si falla) devuelve null: quien lo usa no
+   * limita nada (ver RateLimitService).
+   */
+  async increment(key: string, ttlSeconds: number): Promise<number | null> {
+    if (!this.client) return null;
+    try {
+      const count = await this.client.incr(key);
+      if (count === 1)
+        // Sin esperar. Si fallara, la llave lleva su ventana en el nombre:
+        // nunca se vuelve a leer (solo ocupa memoria).
+        this.client
+          .expire(key, ttlSeconds)
+          .catch((error) => this.warn('contar', error));
+      return count;
+    } catch (error) {
+      this.warn('contar', error);
+      return null;
+    }
   }
 
   async onModuleDestroy() {

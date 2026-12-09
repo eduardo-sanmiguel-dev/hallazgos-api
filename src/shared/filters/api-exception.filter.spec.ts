@@ -146,6 +146,31 @@ describe('ApiExceptionFilter', () => {
       },
     );
 
+    it('un 429 con código propio (límite por usuario) conserva su texto', () => {
+      const { status, body } = respond(
+        new HttpException(
+          {
+            message: 'Hiciste muchas consultas seguidas.',
+            code: 'TOO_MANY_REQUESTS',
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        ),
+      );
+
+      expect(status).toBe(429);
+      expect(body).toMatchObject({
+        code: 'TOO_MANY_REQUESTS',
+        message: 'Hiciste muchas consultas seguidas.',
+      });
+    });
+
+    it('un 429 sin código usa el texto genérico', () => {
+      expect(
+        respond(new HttpException('Rate limit', HttpStatus.TOO_MANY_REQUESTS))
+          .body.message,
+      ).toBe('Demasiados intentos. Espera un minuto e intenta de nuevo.');
+    });
+
     it('un arreglo de mensajes (pipes propios) llega como un solo texto', () => {
       expect(
         respond(new BadRequestException(['Uno.', 'Dos.'])).body.message,

@@ -1,4 +1,10 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { RequestContextService } from '../shared/services/request-context.service.js';
@@ -18,6 +24,10 @@ import {
 } from './jwt.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { apiError, ERROR_CODES } from '../shared/errors/error-codes.js';
+import {
+  MEXICO_DAY,
+  RateLimitService,
+} from '../shared/rate-limit/rate-limit.service.js';
 
 // Vida de la cookie de sesión, en SEGUNDOS (como espera `cookie.serialize`);
 // igual que la del token de sesión.
@@ -25,6 +35,9 @@ const SESSION_COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
 
 // Mismo mensaje exista o no el correo: no revela qué cuentas existen.
 const INVALID_CREDENTIALS = 'Credenciales no válidas';
+const LOGINS_PER_DAY = 10;
+const TOO_MANY_LOGINS =
+  'Llegaste al máximo de inicios de sesión de hoy. Si ya tienes ComportArte abierto, sigue usándolo; si no, intenta mañana o avisa al administrador.';
 const FORGOT_PASSWORD_MESSAGE =
   'Si el correo está registrado, recibirá un enlace para restablecer su contraseña. Revise su bandeja de entrada.';
 const INVALID_RESET_TOKEN =
@@ -46,6 +59,7 @@ export class AuthService {
     private readonly requestContext: RequestContextService,
     private readonly configService: ConfigService,
     private readonly mailService: MailService,
+    private readonly rateLimit: RateLimitService,
   ) {
     this.environment = this.configService.get<string>('environment');
     this.nameCookie = 'token';
@@ -139,6 +153,19 @@ export class AuthService {
     // cuenta le faltan plantas.
     if (!user.manufacturingPlants.length)
       throw new UnauthorizedException('Usuario no tiene plantas asignadas');
+
+    // Una persona inicia sesión 1 a 3 veces al día (la sesión dura días); un
+    // script que lo hacía en cada vuelta, 23. Cuenta solo los que entrarían:
+    // con intentos fallidos cualquiera podría bloquear una cuenta ajena.
+    if (
+      await this.rateLimit.consume('login', user.id, [
+        { limit: LOGINS_PER_DAY, ...MEXICO_DAY },
+      ])
+    )
+      throw new HttpException(
+        apiError(TOO_MANY_LOGINS, ERROR_CODES.tooManyRequests),
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
 
     return this.sessionCookie(user.id, user.tokenVersion ?? 0);
   }
