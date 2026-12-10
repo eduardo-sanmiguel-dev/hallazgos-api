@@ -47,8 +47,9 @@ const header = (req: Request, name: string) => {
  *    (imagen, script, fetch): solo navegar a él, sin cookie por la capa 1.
  *
  * Sin `Origin` ni `Sec-Fetch-Site` (curl, scripts, monitoreo) se deja pasar:
- * no son el navegador de la víctima y no llevan su cookie. Con estas capas
- * no hace falta un token anti-CSRF aparte.
+ * no son el navegador de la víctima y no llevan su cookie. (En producción,
+ * BrowserOnlyMiddleware los rechaza después por otro motivo: no son la app.)
+ * Con estas capas no hace falta un token anti-CSRF aparte.
  *
  * Reemplaza a la cabecera `x-app-key`, cuya clave iba en el JavaScript del UI
  * (no era secreta) y solo protegía de CSRF por ser una cabecera propia.

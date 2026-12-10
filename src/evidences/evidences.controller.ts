@@ -86,14 +86,16 @@ export class EvidencesController {
 
   // Lista de hallazgos con filtros; con page y limit responde
   // { data, count } (lista de la UI), sin ellos todos.
-  // Límite por usuario: una persona llegó a 10 por minuto, 34 por hora y 49
-  // al día (dic-2026); un script que bajaba una planta completa (36 páginas),
-  // a 36, 180 y 828. Para todos los hallazgos está la descarga a Excel.
+  // Límite por usuario, red de seguridad contra scripts (los sin navegador ya
+  // los corta BrowserOnlyMiddleware). Una persona que revisa hallazgos seguidos
+  // llegó a ~3 por minuto sostenido (60 en 35 min, dic-2026); un script que
+  // bajaba una planta completa (36 páginas), a 36 por minuto y 828 al día.
+  // Para todos los hallazgos está la descarga a Excel.
   @Get()
   @UserRateLimit('evidences-list', [
-    { limit: 15, windowSeconds: 60 },
-    { limit: 60, windowSeconds: 60 * 60 },
-    { limit: 150, ...MEXICO_DAY },
+    { limit: 30, windowSeconds: 60 },
+    { limit: 300, windowSeconds: 60 * 60 },
+    { limit: 1000, ...MEXICO_DAY },
   ])
   findAll(@Query() queryEvidenceDto: QueryEvidenceDto) {
     // Siempre paginado por HTTP (sin page/limit, la primera página).

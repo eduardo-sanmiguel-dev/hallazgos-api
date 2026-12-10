@@ -16,6 +16,7 @@ import { EnvConfiguration, JoiValidationSchema } from './config/index.js';
 import { dbPoolOptions } from './config/db-pool.config.js';
 
 import {
+  BrowserOnlyMiddleware,
   JwtMiddleware,
   OriginMiddleware,
   RequestContextMiddleware,
@@ -164,6 +165,9 @@ export class AppModule implements NestModule {
     // Anti-CSRF: lo que cambia datos solo desde el UI (incluye login y las
     // rutas públicas). Ver OriginMiddleware.
     consumer.apply(OriginMiddleware).forRoutes('/');
+    // Solo la app en el navegador (no scripts); /health queda libre para el
+    // monitoreo. Ver BrowserOnlyMiddleware.
+    consumer.apply(BrowserOnlyMiddleware).exclude(healthRoute).forRoutes('/');
     consumer
       .apply(JwtMiddleware)
       .exclude(
