@@ -27,10 +27,10 @@ export class MainType {
   @Column({ name: 'requires_evidence', default: true })
   requiresEvidence: boolean;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 
   @OneToMany(() => SecondaryType, (secondaryType) => secondaryType.mainType)

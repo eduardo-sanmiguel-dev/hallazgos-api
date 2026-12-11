@@ -18,6 +18,11 @@ import {
   riskLevelSqlCase,
 } from '../shared/constants/priority.js';
 import { resolveBiEppPeriod } from './bi-epp-period.js';
+import {
+  parseDayBoundary,
+  resolveTimeZone,
+  toWallClock,
+} from '../shared/utils/timezone.js';
 
 /** Hallazgos de una planta y su desglose [etiqueta, cantidad]. */
 interface PlantEvidenceCount {
@@ -72,6 +77,12 @@ const byResponsibleOrSupervisor = async <R>(
 ): Promise<{ result: R }> => ({
   result: await run(filterByResponsibleOrSupervisor(build(), responsibleIds)),
 });
+
+/**
+ * Inicio del mes en curso en la zona horaria de la planta ($1 = planta): en
+ * Bogotá el mes empieza una hora antes que en México.
+ */
+const PLANT_MONTH_START = `DATE_TRUNC('month', NOW(), (SELECT "timeZone" FROM manufacturing_plant WHERE id = $1))`;
 
 @Injectable()
 export class DashboardService {
@@ -162,44 +173,30 @@ export class DashboardService {
     return allowedMainTypeIds.length > 0 ? allowedMainTypeIds : [-1];
   }
 
+  /** Día DD/MM/YYYY de los filtros en la zona horaria de la planta. */
   private parseDateFilter(
     date: string,
     label: string,
+    timeZone: string,
     isEndDate = false,
   ): Date {
-    if (typeof date !== 'string' || !/^\d{2}\/\d{2}\/\d{4}$/.test(date))
-      throw new BadRequestException(
-        `${label} debe tener el formato DD/MM/YYYY`,
-      );
-    const [day, month, year] = date.split('/').map(Number);
-    const parsedDate = new Date(year || 0, (month || 1) - 1, day || 0);
-
-    const hasValidShape =
-      !!day &&
-      !!month &&
-      !!year &&
-      parsedDate.getFullYear() === year &&
-      parsedDate.getMonth() === month - 1 &&
-      parsedDate.getDate() === day;
-
-    if (!hasValidShape || Number.isNaN(parsedDate.getTime())) {
-      throw new BadRequestException(
-        `${label} debe tener el formato DD/MM/YYYY`,
-      );
-    }
-
-    if (isEndDate) {
-      parsedDate.setHours(23, 59, 59, 999);
-      return parsedDate;
-    }
-
-    parsedDate.setHours(0, 0, 0, 0);
-    return parsedDate;
+    return parseDayBoundary(date, label, timeZone, isEndDate);
   }
 
-  /** Hoy en la zona horaria del servidor, como 'YYYY-MM-DD'. */
-  private today() {
-    return new Date().toLocaleDateString('en-CA');
+  /** Zona horaria de la planta (manufacturing_plant."timeZone"). */
+  private async plantTimeZone(manufacturingPlantId: number) {
+    const plant = await this.manufacturingPlant.findOne({
+      select: { id: true, timeZone: true },
+      where: { id: manufacturingPlantId },
+    });
+    return resolveTimeZone(plant?.timeZone);
+  }
+
+  /** Hoy en la zona horaria de la planta, como 'YYYY-MM-DD'. */
+  private today(timeZone: string) {
+    const { year, month, day } = toWallClock(new Date(), timeZone);
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${year}-${pad(month)}-${pad(day)}`;
   }
 
   /** Consulta con parámetros ($1, $2…) en vez de valores dentro del SQL. */
@@ -221,7 +218,11 @@ export class DashboardService {
     startDate?: string,
     endDate?: string,
   ) {
-    const period = resolveBiEppPeriod(startDate, endDate, this.today());
+    const period = resolveBiEppPeriod(
+      startDate,
+      endDate,
+      this.today(await this.plantTimeZone(manufacturingPlantId)),
+    );
     // $1 planta · $2-$3 periodo actual · $4-$5 periodo de comparación.
     const params = [
       manufacturingPlantId,
@@ -472,7 +473,11 @@ export class DashboardService {
     startDate?: string,
     endDate?: string,
   ) {
-    const period = resolveBiEppPeriod(startDate, endDate, this.today());
+    const period = resolveBiEppPeriod(
+      startDate,
+      endDate,
+      this.today(await this.plantTimeZone(manufacturingPlantId)),
+    );
     const params = [
       manufacturingPlantId,
       period.actual.desde,
@@ -565,7 +570,11 @@ export class DashboardService {
     startDate?: string,
     endDate?: string,
   ) {
-    const period = resolveBiEppPeriod(startDate, endDate, this.today());
+    const period = resolveBiEppPeriod(
+      startDate,
+      endDate,
+      this.today(await this.plantTimeZone(manufacturingPlantId)),
+    );
 
     const [employee] = await this.queryWithParams(
       `
@@ -686,7 +695,7 @@ export class DashboardService {
           COUNT(CASE WHEN status = 'Cerrado'   THEN 1 END) AS cerradas,
           COUNT(CASE WHEN status = 'Cancelado' THEN 1 END) AS canceladas
         FROM evidence
-        WHERE "createdAt" >= DATE_TRUNC('month', NOW())
+        WHERE "createdAt" >= ${PLANT_MONTH_START}
           AND "createdAt" <= NOW()
         GROUP BY "manufacturingPlantId"
       ) ma ON mp.id = ma."manufacturingPlantId"
@@ -697,7 +706,7 @@ export class DashboardService {
           COUNT(CASE WHEN status = 'Cerrado'   THEN 1 END) AS cerradas,
           COUNT(CASE WHEN status = 'Cancelado' THEN 1 END) AS canceladas
         FROM evidence
-        WHERE "createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+        WHERE "createdAt" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
           AND "createdAt" <= NOW() - INTERVAL '1 month'
         GROUP BY "manufacturingPlantId"
       ) mp2 ON mp.id = mp2."manufacturingPlantId"
@@ -721,8 +730,8 @@ export class DashboardService {
       MIN(e."createdAt")::date                                                                     AS hallazgo_mas_antiguo,
       EXTRACT(DAY FROM NOW() - MIN(e."createdAt"))::int                                            AS max_dias_sin_resolver,
       ROUND(AVG(EXTRACT(DAY FROM NOW() - e."createdAt"))::numeric, 1)                              AS promedio_dias_abierto,
-      COUNT(DISTINCT CASE WHEN e."createdAt" >= DATE_TRUNC('month', NOW()) THEN e.id END)          AS nuevos_este_mes,
-      COUNT(DISTINCT CASE WHEN e."createdAt" < DATE_TRUNC('month', NOW()) - INTERVAL '3 months' THEN e.id END) AS criticos_mas_90_dias,
+      COUNT(DISTINCT CASE WHEN e."createdAt" >= ${PLANT_MONTH_START} THEN e.id END)          AS nuevos_este_mes,
+      COUNT(DISTINCT CASE WHEN e."createdAt" < ${PLANT_MONTH_START} - INTERVAL '3 months' THEN e.id END) AS criticos_mas_90_dias,
       STRING_AGG(DISTINCT u.name, ', ' ORDER BY u.name)                                            AS responsables
     FROM evidence e
     JOIN manufacturing_plant mp              ON e."manufacturingPlantId" = mp.id
@@ -794,7 +803,7 @@ export class DashboardService {
       FROM evidence_responsibles_user eru
       JOIN evidence e ON eru."evidenceId" = e.id
       WHERE e."manufacturingPlantId" = $1
-        AND e."createdAt" >= DATE_TRUNC('month', NOW())
+        AND e."createdAt" >= ${PLANT_MONTH_START}
         AND e."createdAt" <= NOW()
       GROUP BY eru."userId"
     ) ma ON u.id = ma."userId"
@@ -807,7 +816,7 @@ export class DashboardService {
       FROM evidence_responsibles_user eru
       JOIN evidence e ON eru."evidenceId" = e.id
       WHERE e."manufacturingPlantId" = $1
-        AND e."createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+        AND e."createdAt" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
         AND e."createdAt" <= NOW() - INTERVAL '1 month'
       GROUP BY eru."userId"
     ) mp2 ON u.id = mp2."userId"
@@ -828,47 +837,47 @@ export class DashboardService {
         )::numeric, 1), 0)                                                                         AS promedio_dias_historico,
         COALESCE(COUNT(*), 0)                                                                      AS total_cerradas_historico,
         COALESCE(ROUND(AVG(CASE
-          WHEN e."solutionDate" >= DATE_TRUNC('month', NOW())
+          WHEN e."solutionDate" >= ${PLANT_MONTH_START}
           AND e."solutionDate" <= NOW()
           THEN EXTRACT(DAY FROM e."solutionDate" - e."createdAt")
         END)::numeric, 1), 0)                                                                      AS promedio_dias_mes_actual,
         COALESCE(COUNT(CASE
-          WHEN e."solutionDate" >= DATE_TRUNC('month', NOW())
+          WHEN e."solutionDate" >= ${PLANT_MONTH_START}
           AND e."solutionDate" <= NOW() THEN 1
         END), 0)                                                                                   AS total_cerradas_mes_actual,
         COALESCE(ROUND(AVG(CASE
-          WHEN e."solutionDate" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+          WHEN e."solutionDate" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
           AND e."solutionDate" <= NOW() - INTERVAL '1 month'
           THEN EXTRACT(DAY FROM e."solutionDate" - e."createdAt")
         END)::numeric, 1), 0)                                                                      AS promedio_dias_mes_anterior,
         COALESCE(COUNT(CASE
-          WHEN e."solutionDate" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+          WHEN e."solutionDate" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
           AND e."solutionDate" <= NOW() - INTERVAL '1 month' THEN 1
         END), 0)                                                                                   AS total_cerradas_mes_anterior,
         CASE
           WHEN COALESCE(AVG(CASE
-            WHEN e."solutionDate" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+            WHEN e."solutionDate" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
             AND e."solutionDate" <= NOW() - INTERVAL '1 month'
             THEN EXTRACT(DAY FROM e."solutionDate" - e."createdAt") END), 0) = 0
           AND COALESCE(AVG(CASE
-            WHEN e."solutionDate" >= DATE_TRUNC('month', NOW())
+            WHEN e."solutionDate" >= ${PLANT_MONTH_START}
             AND e."solutionDate" <= NOW()
             THEN EXTRACT(DAY FROM e."solutionDate" - e."createdAt") END), 0) > 0 THEN 100.0
           WHEN COALESCE(AVG(CASE
-            WHEN e."solutionDate" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+            WHEN e."solutionDate" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
             AND e."solutionDate" <= NOW() - INTERVAL '1 month'
             THEN EXTRACT(DAY FROM e."solutionDate" - e."createdAt") END), 0) = 0 THEN 0.0
           ELSE ROUND((
             COALESCE(AVG(CASE
-              WHEN e."solutionDate" >= DATE_TRUNC('month', NOW())
+              WHEN e."solutionDate" >= ${PLANT_MONTH_START}
               AND e."solutionDate" <= NOW()
               THEN EXTRACT(DAY FROM e."solutionDate" - e."createdAt") END), 0) -
             COALESCE(AVG(CASE
-              WHEN e."solutionDate" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+              WHEN e."solutionDate" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
               AND e."solutionDate" <= NOW() - INTERVAL '1 month'
               THEN EXTRACT(DAY FROM e."solutionDate" - e."createdAt") END), 0)
           ) * 100.0 / NULLIF(COALESCE(AVG(CASE
-            WHEN e."solutionDate" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+            WHEN e."solutionDate" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
             AND e."solutionDate" <= NOW() - INTERVAL '1 month'
             THEN EXTRACT(DAY FROM e."solutionDate" - e."createdAt") END), 0), 0), 1)
         END                                                                                         AS pct_cambio_promedio
@@ -912,7 +921,7 @@ export class DashboardService {
       SELECT "manufacturingPlantId", "mainTypeId", COUNT(*) AS total
       FROM evidence
       WHERE status = 'Abierto'
-        AND "createdAt" >= DATE_TRUNC('month', NOW())
+        AND "createdAt" >= ${PLANT_MONTH_START}
         AND "createdAt" <= NOW()
       GROUP BY "manufacturingPlantId", "mainTypeId"
     ) ma ON mp.id = ma."manufacturingPlantId" AND mt.id = ma."mainTypeId"
@@ -920,7 +929,7 @@ export class DashboardService {
       SELECT "manufacturingPlantId", "mainTypeId", COUNT(*) AS total
       FROM evidence
       WHERE status = 'Abierto'
-        AND "createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+        AND "createdAt" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
         AND "createdAt" <= NOW() - INTERVAL '1 month'
       GROUP BY "manufacturingPlantId", "mainTypeId"
     ) mp2 ON mp.id = mp2."manufacturingPlantId" AND mt.id = mp2."mainTypeId"
@@ -964,7 +973,7 @@ export class DashboardService {
       SELECT "manufacturingPlantId", "secondaryTypeId", COUNT(*) AS total
       FROM evidence
       WHERE status = 'Abierto'
-        AND "createdAt" >= DATE_TRUNC('month', NOW())
+        AND "createdAt" >= ${PLANT_MONTH_START}
         AND "createdAt" <= NOW()
       GROUP BY "manufacturingPlantId", "secondaryTypeId"
     ) ma ON mp.id = ma."manufacturingPlantId" AND st.id = ma."secondaryTypeId"
@@ -972,7 +981,7 @@ export class DashboardService {
       SELECT "manufacturingPlantId", "secondaryTypeId", COUNT(*) AS total
       FROM evidence
       WHERE status = 'Abierto'
-        AND "createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+        AND "createdAt" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
         AND "createdAt" <= NOW() - INTERVAL '1 month'
       GROUP BY "manufacturingPlantId", "secondaryTypeId"
     ) mp2 ON mp.id = mp2."manufacturingPlantId" AND st.id = mp2."secondaryTypeId"
@@ -1115,13 +1124,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -1201,7 +1214,7 @@ export class DashboardService {
     // Periodo de comparación, con la misma regla que el análisis EPP
     // (resolveBiEppPeriod). Para los indicadores del dashboard; si el rango
     // no admite comparación (más de 3 años), sin ella.
-    const periodo = this.comparisonPeriod(startDate, endDate);
+    const periodo = this.comparisonPeriod(startDate, endDate, timeZone);
     // El periodo elegido y el anterior no dependen uno del otro: se cuentan
     // a la vez (antes, uno tras otro, y las gráficas esperan este resumen).
     const [{ total, seriesData }, anterior] = await Promise.all([
@@ -1211,10 +1224,12 @@ export class DashboardService {
             this.parseDateFilter(
               this.isoToDdMmYyyy(periodo.anterior.desde),
               'La fecha de inicio',
+              timeZone,
             ),
             this.parseDateFilter(
               this.isoToDdMmYyyy(periodo.anterior.hasta),
               'La fecha de fin',
+              timeZone,
               true,
             ),
           )
@@ -1232,9 +1247,13 @@ export class DashboardService {
   }
 
   /** Periodo elegido y su comparación, o null si no la admite. */
-  private comparisonPeriod(startDate: string, endDate: string) {
+  private comparisonPeriod(
+    startDate: string,
+    endDate: string,
+    timeZone: string,
+  ) {
     try {
-      return resolveBiEppPeriod(startDate, endDate, this.today());
+      return resolveBiEppPeriod(startDate, endDate, this.today(timeZone));
     } catch (error) {
       if (error instanceof BadRequestException) return null;
       throw error;
@@ -1266,13 +1285,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -1433,13 +1456,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -1589,13 +1616,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -1697,13 +1728,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -1802,13 +1837,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -1990,13 +2029,17 @@ export class DashboardService {
       throw new BadRequestException('areaIds es obligatorio');
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -2094,13 +2137,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -2445,13 +2492,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -2602,13 +2653,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -2739,13 +2794,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -2850,13 +2909,17 @@ export class DashboardService {
       );
     }
 
+    const timeZone = await this.plantTimeZone(manufacturingPlantId);
+
     const parsedStartDate = this.parseDateFilter(
       startDate,
       'La fecha de inicio',
+      timeZone,
     );
     const parsedEndDate = this.parseDateFilter(
       endDate,
       'La fecha de fin',
+      timeZone,
       true,
     );
 
@@ -3382,7 +3445,7 @@ export class DashboardService {
           COUNT(CASE WHEN status = 'Cancelado' THEN 1 END) AS canceladas
         FROM evidence
         WHERE "manufacturingPlantId" = $1
-          AND "createdAt" >= DATE_TRUNC('month', NOW())
+          AND "createdAt" >= ${PLANT_MONTH_START}
           AND "createdAt" <= NOW()
         GROUP BY "mainTypeId"
       ) ma ON mt.id = ma."mainTypeId"
@@ -3394,7 +3457,7 @@ export class DashboardService {
           COUNT(CASE WHEN status = 'Cancelado' THEN 1 END) AS canceladas
         FROM evidence
         WHERE "manufacturingPlantId" = $1
-          AND "createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+          AND "createdAt" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
           AND "createdAt" <= NOW() - INTERVAL '1 month'
         GROUP BY "mainTypeId"
       ) mp ON mt.id = mp."mainTypeId"
@@ -3431,12 +3494,12 @@ export class DashboardService {
             THEN e.id END)                                                                            AS criticos_mas_90_dias,
           COUNT(DISTINCT CASE
             WHEN e.status = 'Abierto'
-            AND e."createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+            AND e."createdAt" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
             AND e."createdAt" <= NOW() - INTERVAL '1 month'
             THEN e.id END)                                                                            AS asignadas_mes_anterior,
           COUNT(DISTINCT CASE
             WHEN e.status = 'Abierto'
-            AND e."createdAt" >= DATE_TRUNC('month', NOW())
+            AND e."createdAt" >= ${PLANT_MONTH_START}
             AND e."createdAt" <= NOW()
             THEN e.id END)                                                                            AS asignadas_mes_actual,
           MAX(EXTRACT(DAY FROM NOW() - e."createdAt"))::int                                          AS max_dias_sin_resolver
@@ -3469,20 +3532,20 @@ export class DashboardService {
           / NULLIF(COUNT(DISTINCT e.id), 0), 1)                                                    AS pct_cumplimiento_historico,
         COALESCE(ROUND(COUNT(DISTINCT CASE
           WHEN e.status = 'Cerrado'
-          AND e."createdAt" >= DATE_TRUNC('month', NOW())
+          AND e."createdAt" >= ${PLANT_MONTH_START}
           AND e."createdAt" <= NOW()
           THEN e.id END) * 100.0
           / NULLIF(COUNT(DISTINCT CASE
-            WHEN e."createdAt" >= DATE_TRUNC('month', NOW())
+            WHEN e."createdAt" >= ${PLANT_MONTH_START}
             AND e."createdAt" <= NOW()
           THEN e.id END), 0), 1), 0)                                                               AS pct_cumplimiento_mes_actual,
         COALESCE(ROUND(COUNT(DISTINCT CASE
           WHEN e.status = 'Cerrado'
-          AND e."createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+          AND e."createdAt" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
           AND e."createdAt" <= NOW() - INTERVAL '1 month'
           THEN e.id END) * 100.0
           / NULLIF(COUNT(DISTINCT CASE
-            WHEN e."createdAt" >= DATE_TRUNC('month', NOW()) - INTERVAL '1 month'
+            WHEN e."createdAt" >= ${PLANT_MONTH_START} - INTERVAL '1 month'
             AND e."createdAt" <= NOW() - INTERVAL '1 month'
           THEN e.id END), 0), 1), 0)                                                               AS pct_cumplimiento_mes_anterior,
         COUNT(DISTINCT CASE

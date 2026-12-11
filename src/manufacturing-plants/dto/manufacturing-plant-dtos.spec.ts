@@ -37,3 +37,26 @@ describe('CreateManufacturingPlantDto: enlace', () => {
     await expect(invalidFields({ ...plant, link })).resolves.toEqual(['link']);
   });
 });
+
+// Cada planta su zona: dos plantas del mismo país pueden tener zonas distintas.
+describe('CreateManufacturingPlantDto: zona horaria', () => {
+  it.each(['America/Bogota', 'America/Tijuana', 'America/Cancun'])(
+    'acepta la zona IANA %s',
+    async (timeZone) => {
+      await expect(invalidFields({ ...plant, timeZone })).resolves.toEqual([]);
+    },
+  );
+
+  it('es opcional (la base pone la de México)', async () => {
+    await expect(invalidFields(plant)).resolves.toEqual([]);
+  });
+
+  it.each(['GMT-5', 'Bogota', 'America/NoExiste', ''])(
+    'rechaza %s',
+    async (timeZone) => {
+      await expect(invalidFields({ ...plant, timeZone })).resolves.toEqual([
+        'timeZone',
+      ]);
+    },
+  );
+});

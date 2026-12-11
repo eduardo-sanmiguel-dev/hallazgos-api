@@ -23,10 +23,14 @@ export class Country {
   @Column({ default: true })
   isActive: boolean;
 
-  @CreateDateColumn()
+  /** Zona horaria IANA que toma por defecto una planta nueva del país. */
+  @Column({ default: 'America/Mexico_City' })
+  timeZone: string;
+
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 
   @OneToMany(

@@ -18,11 +18,7 @@ import {
 } from './dto/index.js';
 import { buildInspectionFileName } from './extinguisher-inspection-file-name.js';
 import { ManufacturingPlant } from '../manufacturing-plants/entities/manufacturing-plant.entity.js';
-import {
-  PLANT_TIME_ZONES,
-  toPlantCountry,
-  toWallClock,
-} from '../shared/utils/index.js';
+import { resolveTimeZone, toWallClock } from '../shared/utils/index.js';
 import { applyQueryBuilderSort } from '../shared/utils/sort.js';
 import {
   EXTINGUISHER_INSPECTION_DEFAULT_SORT,
@@ -119,11 +115,14 @@ export class ExtinguisherInspectionsService {
   private async plantToday(manufacturingPlantId: number, now: Date) {
     const plant = await this.extinguisherInspectionRepository.manager.findOne(
       ManufacturingPlant,
-      { where: { id: manufacturingPlantId }, relations: ['country'] },
+      {
+        select: { id: true, timeZone: true },
+        where: { id: manufacturingPlantId },
+      },
     );
     const { year, month, day } = toWallClock(
       now,
-      PLANT_TIME_ZONES[toPlantCountry(plant?.country?.name)],
+      resolveTimeZone(plant?.timeZone),
     );
     const pad = (value: number) => String(value).padStart(2, '0');
 
@@ -238,23 +237,19 @@ export class ExtinguisherInspectionsService {
     return { data, count };
   }
 
-  /**
-   * Nombre del archivo descargado. createdAt se lee como texto (hora de pared
-   * guardada) para no pasar por el Date de node-postgres.
-   */
+  /** Nombre del archivo descargado: fecha de creación en la zona de la planta. */
   async getDownloadFileName(id: number) {
     await this.findOne(id);
     const [row]: Array<{
       plantName: string | null;
-      countryName: string | null;
-      storedCreatedAt: string | null;
+      timeZone: string | null;
+      createdAt: Date | null;
     }> = await this.extinguisherInspectionRepository.query(
       `SELECT mp.name AS "plantName",
-              c.name AS "countryName",
-              i."createdAt"::text AS "storedCreatedAt"
+              mp."timeZone",
+              i."createdAt"
          FROM extinguisher_inspections i
          LEFT JOIN manufacturing_plant mp ON mp.id = i."manufacturingPlantId"
-         LEFT JOIN countries c ON c.id = mp."countryId"
         WHERE i.id = $1`,
       [id],
     );

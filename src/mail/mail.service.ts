@@ -11,10 +11,7 @@ import { join } from 'path';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import {
-  durantionToTime,
-  stringToDateWithTime,
-} from '../shared/utils/index.js';
+import { durantionToTime, formatDateTime } from '../shared/utils/index.js';
 import { Evidence } from '../evidences/entities/evidence.entity.js';
 import { ENV_DEVELOPMENT } from '../shared/constants/index.js';
 import { priorityLabel } from '../shared/constants/priority.js';
@@ -297,7 +294,10 @@ export class MailService {
       zone: evidence.zone.name,
       descripcion: evidence.description || '',
       userWhoCreated: evidence.user.name,
-      createdAt: stringToDateWithTime(evidence.createdAt),
+      createdAt: formatDateTime(
+        evidence.createdAt,
+        evidence.manufacturingPlant.timeZone,
+      ),
       supervisor: names(evidence.supervisors),
       priorityLabel: getPriorityLabel(evidence.priorityDays),
       remainingDays: getRemainingDays(
@@ -377,7 +377,13 @@ export class MailService {
         tiles: tileRow([
           ['Prioridad', priorityTile(evidenceCurrent.priorityDays)],
           ['Plazo', deadlineTile(base.remainingDays)],
-          ['Registrado', dateTile(evidenceCurrent.createdAt)],
+          [
+            'Registrado',
+            dateTile(
+              evidenceCurrent.createdAt,
+              evidenceCurrent.manufacturingPlant.timeZone,
+            ),
+          ],
         ]),
         ...photosView('Evidencia', [this.evidencePhoto(evidenceCurrent)]),
       },
@@ -424,13 +430,20 @@ export class MailService {
             ? names(previousResponsibles)
             : 'Sin responsables previos',
         currentResponsibles: current,
-        reassignedAt: stringToDateWithTime(
+        reassignedAt: formatDateTime(
           evidenceCurrent.reassignedAt || evidenceCurrent.updatedAt,
+          evidenceCurrent.manufacturingPlant.timeZone,
         ),
         tiles: tileRow([
           ['Prioridad', priorityTile(evidenceCurrent.priorityDays)],
           ['Plazo', deadlineTile(base.remainingDays)],
-          ['Registrado', dateTile(evidenceCurrent.createdAt)],
+          [
+            'Registrado',
+            dateTile(
+              evidenceCurrent.createdAt,
+              evidenceCurrent.manufacturingPlant.timeZone,
+            ),
+          ],
         ]),
         ...this.progressPhotos(evidenceCurrent),
       },
@@ -486,10 +499,16 @@ export class MailService {
         // que se registrara; la plantilla lo omite).
         startedBy: evidenceCurrent.startedBy?.name || '',
         startProcessDate: evidenceCurrent.startProcessDate
-          ? stringToDateWithTime(evidenceCurrent.startProcessDate)
+          ? formatDateTime(
+              evidenceCurrent.startProcessDate,
+              evidenceCurrent.manufacturingPlant.timeZone,
+            )
           : '',
         closedBy,
-        solutionDate: stringToDateWithTime(evidenceCurrent.solutionDate),
+        solutionDate: formatDateTime(
+          evidenceCurrent.solutionDate,
+          evidenceCurrent.manufacturingPlant.timeZone,
+        ),
         durantionToTime: durantionToTime(
           evidenceCurrent.createdAt,
           evidenceCurrent.solutionDate,
@@ -500,7 +519,13 @@ export class MailService {
         tiles: tileRow([
           ['Resuelto en', resolutionTile(resolution)],
           ['Prioridad', priorityTile(evidenceCurrent.priorityDays)],
-          ['Solucionado', dateTile(evidenceCurrent.solutionDate)],
+          [
+            'Solucionado',
+            dateTile(
+              evidenceCurrent.solutionDate,
+              evidenceCurrent.manufacturingPlant.timeZone,
+            ),
+          ],
         ]),
         // Hallazgo, avance (si pasó por "En progreso") y solución.
         ...photosView(
@@ -558,11 +583,20 @@ export class MailService {
           `${startedBy.name} comenzó a atender el hallazgo que reportaste en ${base.zone}`,
         ),
         startedBy: startedBy.name,
-        startProcessDate: stringToDateWithTime(evidence.startProcessDate),
+        startProcessDate: formatDateTime(
+          evidence.startProcessDate,
+          evidence.manufacturingPlant.timeZone,
+        ),
         tiles: tileRow([
           ['Prioridad', priorityTile(evidence.priorityDays)],
           ['Plazo', deadlineTile(base.remainingDays)],
-          ['Inicio', dateTile(evidence.startProcessDate)],
+          [
+            'Inicio',
+            dateTile(
+              evidence.startProcessDate,
+              evidence.manufacturingPlant.timeZone,
+            ),
+          ],
         ]),
         ...photosView('Antes y avance', [
           this.evidencePhoto(evidence),
@@ -590,7 +624,10 @@ export class MailService {
     evidenceCurrent = this.withStoredImages(evidenceCurrent);
     const unsubscribe = this.unsubscribe(plantWide);
     const now = evidenceCurrent.updatedAt || new Date();
-    const cancelledAt = stringToDateWithTime(now);
+    const cancelledAt = formatDateTime(
+      now,
+      evidenceCurrent.manufacturingPlant.timeZone,
+    );
     const base = this.evidenceContext(evidenceCurrent, 'cancel', {
       at: cancelledAt,
       by: cancelledBy.name,
@@ -612,8 +649,17 @@ export class MailService {
         cancelledAt,
         tiles: tileRow([
           ['Cancelado por', textTile(cancelledBy.name)],
-          ['Cancelado', dateTile(now)],
-          ['Registrado', dateTile(evidenceCurrent.createdAt)],
+          [
+            'Cancelado',
+            dateTile(now, evidenceCurrent.manufacturingPlant.timeZone),
+          ],
+          [
+            'Registrado',
+            dateTile(
+              evidenceCurrent.createdAt,
+              evidenceCurrent.manufacturingPlant.timeZone,
+            ),
+          ],
         ]),
         ...this.progressPhotos(evidenceCurrent),
       },

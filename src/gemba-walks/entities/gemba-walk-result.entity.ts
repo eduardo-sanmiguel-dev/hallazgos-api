@@ -42,6 +42,6 @@ export class GembaWalkResult {
   @Column({ type: 'text', nullable: true })
   comments?: string | null;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 }

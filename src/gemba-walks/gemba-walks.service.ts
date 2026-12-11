@@ -36,8 +36,7 @@ import { isGembaWalkObserver } from '../gemba-walk-observers/gemba-walk-observer
 import { ManufacturingPlant } from '../manufacturing-plants/entities/manufacturing-plant.entity.js';
 import { User } from '../users/entities/user.entity.js';
 import {
-  PLANT_TIME_ZONES,
-  toPlantCountry,
+  resolveTimeZone,
   toWallClock,
   wallClockToInstant,
 } from '../shared/utils/index.js';
@@ -121,7 +120,6 @@ export class GembaWalksService {
   private async todayRangeForPlant(manufacturingPlantId: number) {
     const manufacturingPlant = await this.manufacturingPlantRepository.findOne({
       where: { id: manufacturingPlantId, isActive: true },
-      relations: ['country'],
     });
 
     if (!manufacturingPlant) {
@@ -130,8 +128,7 @@ export class GembaWalksService {
       );
     }
 
-    const timeZone =
-      PLANT_TIME_ZONES[toPlantCountry(manufacturingPlant.country?.name)];
+    const timeZone = resolveTimeZone(manufacturingPlant.timeZone);
     const today = toWallClock(new Date(), timeZone);
     const tomorrow = new Date(
       Date.UTC(today.year, today.month - 1, today.day + 1),

@@ -1,12 +1,8 @@
-import {
-  PLANT_TIME_ZONES,
-  toPlantCountry,
-} from '../shared/utils/storage-timezones.js';
-import { toWallClock } from '../shared/utils/timezone.js';
+import { resolveTimeZone, toWallClock } from '../shared/utils/timezone.js';
 
 /**
- * Fecha de entrega de EPP: el día local de la planta (México o Bogotá según
- * su país) en el instante de la entrega.
+ * Fecha de entrega de EPP: el día local de la planta (su zona horaria)
+ * en el instante de la entrega.
  *
  * deliveryDate es una columna `date` y el transformer de la entidad la guarda
  * con toISOString().slice(0, 10), es decir, el día en UTC. Con new Date(), una
@@ -16,10 +12,9 @@ import { toWallClock } from '../shared/utils/timezone.js';
  */
 export const plantDeliveryDate = (
   instant: Date,
-  countryName?: string | null,
+  timeZone?: string | null,
 ): Date => {
-  const timeZone = PLANT_TIME_ZONES[toPlantCountry(countryName)];
-  const { year, month, day } = toWallClock(instant, timeZone);
+  const { year, month, day } = toWallClock(instant, resolveTimeZone(timeZone));
 
   return new Date(Date.UTC(year, month - 1, day));
 };

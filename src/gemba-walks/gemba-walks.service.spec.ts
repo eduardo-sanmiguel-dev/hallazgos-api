@@ -89,7 +89,7 @@ describe('GembaWalksService', () => {
     observers.count.mockResolvedValue(1);
     plants.findOne.mockResolvedValue({
       id: 1,
-      country: { name: 'México' },
+      timeZone: 'America/Mexico_City',
     } as ManufacturingPlant);
     calendars.findOne.mockResolvedValue(event());
     walks.exists.mockResolvedValue(false);
@@ -167,10 +167,10 @@ describe('GembaWalksService', () => {
       );
     });
 
-    it('en una planta de Colombia usa el día de Bogotá', async () => {
+    it('en una planta con zona de Bogotá usa el día de Bogotá', async () => {
       plants.findOne.mockResolvedValue({
         id: 1,
-        country: { name: 'Colombia' },
+        timeZone: 'America/Bogota',
       } as ManufacturingPlant);
 
       await as(observer, () =>

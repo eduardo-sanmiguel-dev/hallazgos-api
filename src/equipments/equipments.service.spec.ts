@@ -5,11 +5,9 @@ import {
   buildManufacturingPlant,
   buildUser,
   createServiceTestingModule,
-  mockProvider,
   type RepositoryMock,
   runAsUser,
 } from '../../test/utils/index.js';
-import { ManufacturingPlantsService } from '../manufacturing-plants/manufacturing-plants.service.js';
 import { Equipment, EquipmentCostHistory } from './entities/index.js';
 import { EquipmentsService } from './equipments.service.js';
 
@@ -19,7 +17,6 @@ describe('EquipmentsService', () => {
   let service: EquipmentsService;
   let equipments: RepositoryMock<Equipment>;
   let costHistory: RepositoryMock<EquipmentCostHistory>;
-  let plants: jest.Mocked<ManufacturingPlantsService>;
   // "Tabla" de equipos: findOne aplica los filtros como la base.
   let stored: Equipment[];
 
@@ -41,13 +38,10 @@ describe('EquipmentsService', () => {
   beforeEach(async () => {
     const testing = await createServiceTestingModule(EquipmentsService, {
       repositories: [Equipment, EquipmentCostHistory],
-      providers: [mockProvider(ManufacturingPlantsService)],
     });
     service = testing.service;
     equipments = testing.repository(Equipment);
     costHistory = testing.repository(EquipmentCostHistory);
-    plants = testing.get(ManufacturingPlantsService);
-    plants.getColombianPlantsIds.mockResolvedValue([2]);
 
     stored = [buildEquipment()];
     equipments.findOne.mockImplementation(async ({ where }) => {
@@ -214,10 +208,9 @@ describe('EquipmentsService', () => {
       );
     });
 
-    it('sin planta en el body calcula la hora con la planta del equipo', async () => {
+    it('sin precio actualiza solo el equipo, con la hora actual', async () => {
       await as(() => service.update(5, { name: 'Casco' }));
 
-      expect(plants.getColombianPlantsIds).toHaveBeenCalled();
       expect(costHistory.save).not.toHaveBeenCalled();
       expect(equipments.save.mock.calls[0][0].updatedAt).toBeInstanceOf(Date);
     });

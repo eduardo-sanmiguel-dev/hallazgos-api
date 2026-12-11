@@ -31,7 +31,7 @@ export class Epp {
   })
   createdAt: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 
   @ManyToOne(() => Employee, (employee) => employee.epps)

@@ -5,10 +5,9 @@ import { RequestContextService } from '../shared/services/request-context.servic
 
 import { type FindOptionsWhere, ILike, In, Repository } from 'typeorm';
 
-import { ManufacturingPlantsService } from '../manufacturing-plants/manufacturing-plants.service.js';
 import { CreateEquipmentDto, UpdateEquipmentDto } from './dto/index.js';
 import { Equipment, EquipmentCostHistory } from './entities/index.js';
-import { findPaginated, getColombiaNow } from '../shared/utils/index.js';
+import { findPaginated } from '../shared/utils/index.js';
 import { buildFindOrder, type SortQuery } from '../shared/utils/sort.js';
 import {
   EQUIPMENT_DEFAULT_SORT,
@@ -30,17 +29,7 @@ export class EquipmentsService {
     @InjectRepository(EquipmentCostHistory)
     private readonly equipmentCostHistoryRepository: Repository<EquipmentCostHistory>,
     private readonly requestContext: RequestContextService,
-    private readonly manufacturingPlantsService: ManufacturingPlantsService,
   ) {}
-
-  async createdAt(manufacturingPlantId: number): Promise<Date> {
-    const colombianIds =
-      await this.manufacturingPlantsService.getColombianPlantsIds();
-
-    const createdAt = getColombiaNow(colombianIds, manufacturingPlantId);
-
-    return createdAt;
-  }
 
   async create(createEquipmentDto: CreateEquipmentDto) {
     const createdBy = this.requestContext.user;
@@ -48,7 +37,7 @@ export class EquipmentsService {
     const { name, deliveryFrequency, manufacturingPlantId, price } =
       createEquipmentDto;
 
-    const createdAt = await this.createdAt(manufacturingPlantId);
+    const createdAt = new Date();
 
     const equipmentNew = this.equipmentRepository.create({
       name,
@@ -182,14 +171,10 @@ export class EquipmentsService {
   async update(id: number, updateEquipmentDto: UpdateEquipmentDto) {
     const updatedBy = this.requestContext.user;
 
-    const { price, manufacturingPlantId } = updateEquipmentDto;
+    const { price } = updateEquipmentDto;
 
     const equipment = await this.findOne(id);
-
-    // Sin planta en el body, la hora se calcula con la planta actual del equipo.
-    const updatedAt = await this.createdAt(
-      manufacturingPlantId ?? equipment.manufacturingPlant.id,
-    );
+    const updatedAt = new Date();
 
     Object.assign(equipment, updateEquipmentDto, {
       updatedAt,
@@ -216,10 +201,8 @@ export class EquipmentsService {
 
     const equipment = await this.findOne(id);
 
-    const updatedAt = await this.createdAt(equipment.manufacturingPlant.id);
-
     equipment.isActive = false;
-    equipment.updatedAt = updatedAt;
+    equipment.updatedAt = new Date();
     equipment.updatedBy = updatedBy;
 
     return this.equipmentRepository.save(equipment);

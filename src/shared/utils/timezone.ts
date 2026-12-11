@@ -1,3 +1,5 @@
+import { BadRequestException } from '@nestjs/common';
+
 // Utilidades de zona horaria basadas solo en Intl (reglas IANA históricas del runtime).
 // Nunca usan la TZ del proceso: todo se calcula con la zona IANA que se recibe.
 
@@ -94,21 +96,6 @@ export const wallClockToInstant = (wall: WallClock, timeZone: string): Date => {
   );
 };
 
-/** Lee "YYYY-MM-DD HH:mm:ss[.ffffff]" (texto de timestamp without time zone). */
-export const parseWallClock = (value: string): WallClock => {
-  const match =
-    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(\.\d+)?$/.exec(
-      value.trim(),
-    );
-
-  if (!match) {
-    throw new Error(`Fecha sin zona con formato inesperado: "${value}"`);
-  }
-
-  const [, year, month, day, hour, minute, second] = match.map(Number);
-  return { year, month, day, hour, minute, second };
-};
-
 const pad = (value: number, length = 2) => String(value).padStart(length, '0');
 
 export const formatWallClockDate = (wall: WallClock) =>
@@ -135,3 +122,44 @@ export const formatUtcOffsetLong = (offsetMinutes: number) => {
 /** Número de serie de Excel (días desde 1899-12-30) para una hora de pared. */
 export const wallClockToExcelSerial = (wall: WallClock) =>
   wallClockAsUtcMs(wall) / 86400000 + 25569;
+
+/**
+ * Inicio (00:00:00.000) o fin (23:59:59.999) del día "DD/MM/YYYY" en
+ * `timeZone`, como instante: el día de los filtros es el de la planta, no el
+ * del servidor. 400 en español si la fecha no existe o no tiene ese formato.
+ */
+export const parseDayBoundary = (
+  value: string,
+  label: string,
+  timeZone: string,
+  endOfDay = false,
+): Date => {
+  const invalid = () =>
+    new BadRequestException(`${label} debe tener el formato DD/MM/YYYY`);
+  const match =
+    typeof value === 'string'
+      ? /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value)
+      : null;
+  if (!match) throw invalid();
+
+  const [day, month, year] = match.slice(1).map(Number);
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day
+  ) {
+    throw invalid();
+  }
+
+  const start = wallClockToInstant(
+    { year, month, day, hour: 0, minute: 0, second: 0 },
+    resolveTimeZone(timeZone),
+  );
+  if (!endOfDay) return start;
+  const next = wallClockToInstant(
+    { year, month, day: day + 1, hour: 0, minute: 0, second: 0 },
+    resolveTimeZone(timeZone),
+  );
+  return new Date(next.getTime() - 1);
+};

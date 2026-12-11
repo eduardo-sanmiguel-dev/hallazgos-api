@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsOptional,
   IsPositive,
   IsString,
@@ -78,6 +79,12 @@ export class QueryEvidenceDto {
   @IsString()
   @Matches(/^\d+(,\d+)*$/)
   areaIds: string;
+
+  // "Sin zona" del dashboard: hallazgos cuyo lugar no tiene zona (área). Con
+  // `areaIds` a la vez no hay resultados (ninguno cumple ambas cosas).
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  withoutArea: string;
 
   @IsOptional()
   @IsString()

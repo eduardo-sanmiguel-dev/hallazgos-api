@@ -154,7 +154,6 @@ describe('EvidencesService', () => {
     mainTypesService = testing.get(MainTypesService);
 
     plants.findOne.mockResolvedValue(plant);
-    plants.getColombianPlantsIds.mockResolvedValue([2]);
     mainTypesService.findOne.mockResolvedValue({
       id: 1,
       name: 'Condición insegura',
@@ -351,32 +350,14 @@ describe('EvidencesService', () => {
       expect(evidences.save).not.toHaveBeenCalled();
     });
 
-    it('la fecha de creación es la de la planta: México usa la hora del servidor', async () => {
-      const before = Date.now();
-
+    // timestamptz: la base pone el instante (now()) en createdAt y updatedAt;
+    // la zona de la planta solo importa al mostrar.
+    it('no manda fechas de alta: las pone la base con el mismo instante', async () => {
       await create();
 
-      const { createdAt, updatedAt } = savedEvidence();
-      expect(updatedAt).toBe(createdAt);
-      expect(createdAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
-      expect(createdAt.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
-    });
-
-    it('en una planta de Colombia la fecha se guarda en hora de Bogotá', async () => {
-      const bogotaNow = new Date(
-        new Date().toLocaleString('en-US', { timeZone: 'America/Bogota' }),
-      );
-
-      await runAsUser(
-        buildUser({ ...reporter, manufacturingPlants: [plant, otherPlant] }),
-        () =>
-          service.create({ ...dto, manufacturingPlantId: 2 } as never, file),
-      );
-
-      const { createdAt } = savedEvidence();
-      expect(Math.abs(createdAt.getTime() - bogotaNow.getTime())).toBeLessThan(
-        5000,
-      );
+      const saved = savedEvidence();
+      expect(saved).not.toHaveProperty('createdAt');
+      expect(saved).not.toHaveProperty('updatedAt');
     });
 
     it('debe lanzar NotFoundException si la planta no es del usuario, sin consultar ni guardar', async () => {
@@ -1254,6 +1235,9 @@ describe('EvidencesService', () => {
             reassignedAt: expect.any(Date),
           }),
         );
+        // La actualización es ese mismo momento.
+        const [saved] = evidences.save.mock.calls.at(-1) as [Partial<Evidence>];
+        expect(saved.updatedAt).toBe(saved.reassignedAt);
       });
 
       it('registra las notificaciones dentro de la transaccion', async () => {
@@ -1775,6 +1759,32 @@ describe('EvidencesService', () => {
       expect(operand(where().status)).toEqual(['Abierto']);
     });
 
+    it('"Sin zona" filtra los hallazgos cuyo lugar no tiene área', async () => {
+      await findAll({ withoutArea: 'true' });
+
+      const area = (where().zone as { area: FindOperator<unknown> }).area;
+      expect(area.type).toBe('isNull');
+    });
+
+    it('"Sin zona" en false no filtra', async () => {
+      await findAll({ withoutArea: 'false' });
+
+      expect(where()).not.toHaveProperty('zone');
+    });
+
+    it('"Sin zona" junto con zonas no trae resultados ni consulta', async () => {
+      const result = await findAll({
+        withoutArea: 'true',
+        areaIds: '8',
+        page: 1,
+        limit: 10,
+      });
+
+      expect(evidences.find).not.toHaveBeenCalled();
+      expect(evidences.findAndCount).not.toHaveBeenCalled();
+      expect(result).toEqual({ data: [], count: 0 });
+    });
+
     it('solo área (sin lugar) filtra por el área del lugar', async () => {
       await findAll({ area: 7 });
 
@@ -1787,30 +1797,44 @@ describe('EvidencesService', () => {
     describe('fechas (DD/MM/YYYY)', () => {
       const createdAt = () => where().createdAt as FindOperator<Date[] | Date>;
 
-      it('inicio y fin: entre el inicio del primer día y el final del último', async () => {
+      // Raw con la zona de cada planta: una lista puede mezclar plantas de
+      // zonas distintas y cada una tiene su propio "3 de marzo".
+      const sqlOf = () => createdAt().getSql('"Evidence"."createdAt"');
+      const plantZone =
+        '(SELECT mp."timeZone" FROM manufacturing_plant mp WHERE mp.id = "Evidence"."manufacturingPlantId")';
+
+      it('inicio y fin: del inicio del primer día al final del último, en la zona de cada planta', async () => {
         await findAll({ startDate: '01/10/2026', endDate: '15/10/2026' });
 
-        expect(createdAt().type).toBe('between');
-        const [start, end] = createdAt().value as Date[];
-        expect(start).toEqual(new Date(2026, 9, 1, 0, 0, 0, 0));
-        expect(end).toEqual(new Date(2026, 9, 15, 23, 59, 59, 999));
+        expect(createdAt().type).toBe('raw');
+        expect(sqlOf()).toBe(
+          `"Evidence"."createdAt" >= CAST(:createdFrom AS date)::timestamp AT TIME ZONE ${plantZone}` +
+            ` AND "Evidence"."createdAt" < (CAST(:createdTo AS date) + 1)::timestamp AT TIME ZONE ${plantZone}`,
+        );
+        expect(createdAt().objectLiteralParameters).toEqual({
+          createdFrom: '2026-10-01',
+          createdTo: '2026-10-15',
+        });
       });
 
-      it('solo inicio: desde ese día hasta ahora', async () => {
+      it('solo inicio: desde ese día', async () => {
         await findAll({ startDate: '01/10/2026' });
 
-        expect(createdAt().type).toBe('between');
-        const [, end] = createdAt().value as Date[];
-        expect(Date.now() - end.getTime()).toBeLessThan(5_000);
+        expect(sqlOf()).toBe(
+          `"Evidence"."createdAt" >= CAST(:createdFrom AS date)::timestamp AT TIME ZONE ${plantZone}`,
+        );
       });
 
       it('solo fin: hasta el final de ese día', async () => {
         await findAll({ endDate: '15/10/2026' });
 
-        expect(createdAt().type).toBe('lessThanOrEqual');
-        expect(createdAt().value).toEqual(
-          new Date(2026, 9, 15, 23, 59, 59, 999),
+        expect(sqlOf()).toBe(
+          `"Evidence"."createdAt" < (CAST(:createdTo AS date) + 1)::timestamp AT TIME ZONE ${plantZone}`,
         );
+        expect(createdAt().objectLiteralParameters).toEqual({
+          createdFrom: undefined,
+          createdTo: '2026-10-15',
+        });
       });
 
       it.each([
@@ -1881,8 +1905,8 @@ describe('EvidencesService', () => {
           zone: 'Almac\u00e9n',
           user: reporter.name,
           process: null,
-          country: 'M\u00e9xico',
-          createdAt: '2026-10-01 09:30:00',
+          // timestamptz: 09:30 en México (UTC-6).
+          createdAt: new Date('2026-10-01T15:30:00Z'),
           solutionDate: null,
           supervisors: supervisor.name,
           responsibles: responsible.name,
@@ -2109,6 +2133,22 @@ describe('EvidencesService', () => {
         expect(scopeOf(User)).toMatchObject({ manufacturingPlants: own });
         // Ninguna consulta de nombres busca plantas.
         expect(scopeOf(ManufacturingPlant)).toBeUndefined();
+      });
+
+      it('"Sin zona" aparece en la hoja de filtros y cuenta en el nombre', async () => {
+        namesById.set(6, 'Producción');
+        const { file, res } = await downloadXlsx({ withoutArea: 'true' });
+        const rows = (await workbookOf(file))
+          .sheet('Filtros')
+          .usedRange()
+          .value() as string[][];
+        const byField = Object.fromEntries(
+          rows.map(([field, value]) => [field, value]),
+        );
+
+        expect(byField['Zonas']).toBe('Sin zona');
+        // Zonas + el periodo obligatorio (fecha inicio y fin).
+        expect(dispositionOf(res)).toContain('+3filtros');
       });
 
       it('los filtros sueltos se suman a sus listas sin repetir', async () => {

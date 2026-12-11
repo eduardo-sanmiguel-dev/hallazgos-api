@@ -17,7 +17,7 @@ import { parseStringArrayQueryByKey } from './query-string-array-transformer.uti
 import { removeTempDir } from './temp-dir.js';
 import {
   formatUtcOffsetLong,
-  parseWallClock,
+  formatUtcOffsetShort,
   wallClockToInstant,
 } from './timezone.js';
 
@@ -126,10 +126,9 @@ describe('timezone', () => {
     expect(instant.toISOString()).toBe('2026-03-08T06:30:00.000Z');
   });
 
-  it('parseWallClock rechaza un formato inesperado', () => {
-    expect(() => parseWallClock('08/03/2026')).toThrow(
-      'Fecha sin zona con formato inesperado: "08/03/2026"',
-    );
+  it('formatUtcOffsetShort con desfase positivo y con minutos', () => {
+    expect(formatUtcOffsetShort(330)).toBe('UTC+0530');
+    expect(formatUtcOffsetShort(-300)).toBe('UTC-05');
   });
 
   it('formatUtcOffsetLong con desfase positivo', () => {

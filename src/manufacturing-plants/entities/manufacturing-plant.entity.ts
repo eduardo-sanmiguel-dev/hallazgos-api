@@ -45,10 +45,19 @@ export class ManufacturingPlant {
   @Column({ default: true })
   isActive: boolean;
 
-  @CreateDateColumn()
+  /**
+   * Zona horaria IANA de la planta (p. ej. America/Bogota). Las fechas se
+   * guardan como instantes (timestamptz); esta zona decide cómo se muestran y
+   * dónde empieza y termina "el día" de la planta. Puede haber plantas del
+   * mismo país en zonas distintas; al crear, se toma la del país.
+   */
+  @Column({ default: 'America/Mexico_City' })
+  timeZone: string;
+
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 
   @OneToMany(() => Evidence, (evidence) => evidence.manufacturingPlant)

@@ -49,11 +49,11 @@ export class Evidence {
   @Index('IDX_evidence_imgProcess')
   imgProcess: string;
 
-  @Column({ default: null })
+  @Column({ type: 'timestamptz', default: null })
   @Index()
   startProcessDate: Date;
 
-  @Column({ default: null })
+  @Column({ type: 'timestamptz', default: null })
   @Index()
   solutionDate: Date;
 
@@ -70,10 +70,10 @@ export class Evidence {
   @Column({ default: true })
   isActive: boolean;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 
   @ManyToOne(
@@ -122,8 +122,7 @@ export class Evidence {
   @Index('IDX_evidence_closedById')
   closedBy?: Relation<User> | null;
 
-  // Quién hizo la última reasignación de responsables y cuándo (hora local
-  // de la planta, como startProcessDate). Nulos en los hallazgos que nunca
+  // Quién hizo la última reasignación de responsables y cuándo. Nulos en los hallazgos que nunca
   // se reasignaron o se reasignaron antes de esta columna. Ver la migración
   // AddReassignedByToEvidence1793100000000.
   @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
@@ -134,7 +133,7 @@ export class Evidence {
   @Index('IDX_evidence_reassignedById')
   reassignedBy?: Relation<User> | null;
 
-  @Column({ type: 'timestamp', nullable: true, default: null })
+  @Column({ type: 'timestamptz', nullable: true, default: null })
   reassignedAt?: Date | null;
 
   @ManyToMany(() => User)

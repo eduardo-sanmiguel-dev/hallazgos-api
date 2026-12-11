@@ -66,13 +66,14 @@ español.
    `MailService` lanza error a propósito.
 9. **Excel:** llenar una plantilla de `src/files/` → `xlsx-populate` (conserva
    formato). Reporte nuevo, imágenes o streaming → `exceljs`.
-10. **Fechas: no confiar en la zona del proceso.** Las columnas
-    `timestamp without time zone` guardan hora de pared, y esa zona cambió en
-    la historia de producción (UTC hasta ~2026-02-25, luego México; Bogotá en
-    algunas columnas de plantas de Colombia). Fechas de hallazgos:
-    `src/evidences/evidence-storage-timezones.ts`. Cálculos:
-    `src/shared/utils/timezone.ts` con zona IANA explícita. Columnas nuevas:
-    `timestamptz`.
+10. **Fechas: instantes en `timestamptz`, zona de la planta al mostrar.**
+    Toda columna de fecha y hora es `timestamptz` (también las nuevas); se
+    escribe `new Date()` o el `now()` de la base, nunca una hora "de pared".
+    Cada planta tiene su zona IANA (`manufacturing_plant."timeZone"`; plantas
+    del mismo país pueden tener zonas distintas). Para mostrar o calcular "el
+    día" se usa esa zona: `formatDateTime`, `parseDayBoundary` y
+    `src/shared/utils/timezone.ts`, nunca la zona del proceso. En SQL:
+    `AT TIME ZONE mp."timeZone"` o `DATE_TRUNC('month', NOW(), zona)`.
 11. **Archivos del usuario:** rutas con `safe-file-path`, imágenes con
     `image-upload` (si la petición falla, un interceptor global las borra).
 12. **Migraciones:** SQL a mano, idempotente (`IF NOT EXISTS`), con `down` y un

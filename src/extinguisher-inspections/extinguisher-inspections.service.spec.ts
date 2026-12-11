@@ -18,7 +18,7 @@ describe('ExtinguisherInspectionsService', () => {
   let service: ExtinguisherInspectionsService;
   let inspections: RepositoryMock<ExtinguisherInspection>;
   let evaluations: RepositoryMock<ExtinguisherInspectionEvaluation>;
-  let plantCountry: string | null;
+  let plantTimeZone: string | null;
   const user = buildUser({
     id: 10,
     manufacturingPlants: [{ id: 1 }, { id: 2 }] as never,
@@ -48,7 +48,7 @@ describe('ExtinguisherInspectionsService', () => {
     inspections = testing.repository(ExtinguisherInspection);
     evaluations = testing.repository(ExtinguisherInspectionEvaluation);
 
-    plantCountry = 'México';
+    plantTimeZone = 'America/Mexico_City';
     Object.assign(inspections, {
       manager: {
         transaction: jest.fn(async (callback) =>
@@ -58,7 +58,7 @@ describe('ExtinguisherInspectionsService', () => {
           }),
         ),
         findOne: jest.fn(async () =>
-          plantCountry === null ? null : { country: { name: plantCountry } },
+          plantTimeZone === null ? null : { timeZone: plantTimeZone },
         ),
       },
     });
@@ -115,8 +115,8 @@ describe('ExtinguisherInspectionsService', () => {
       ).resolves.toMatchObject({ id: 30 });
     });
 
-    it('en una planta de Colombia usa el día de Bogotá', async () => {
-      plantCountry = 'Colombia';
+    it('en una planta con zona de Bogotá usa el día de Bogotá', async () => {
+      plantTimeZone = 'America/Bogota';
 
       // En Bogotá ya son las 20:30 del 2026-10-20: ayer sigue siendo pasado.
       await expect(
@@ -140,7 +140,7 @@ describe('ExtinguisherInspectionsService', () => {
     );
 
     it('sin planta encontrada usa la hora de México', async () => {
-      plantCountry = null;
+      plantTimeZone = null;
 
       await expect(
         create([evaluation({ maintenanceDate: '2026-10-20' })]),
@@ -324,18 +324,18 @@ describe('ExtinguisherInspectionsService', () => {
     });
   });
 
-  it('getDownloadFileName usa la planta, el país y la fecha guardada', async () => {
+  it('getDownloadFileName usa la planta, su zona y la fecha de creación', async () => {
     inspections.query.mockResolvedValue([
       {
         plantName: 'Tepotzotlán',
-        countryName: 'México',
-        storedCreatedAt: '2026-10-20 10:00:00',
+        timeZone: 'America/Mexico_City',
+        createdAt: new Date('2026-10-20T16:00:00Z'),
       },
     ]);
 
-    await expect(
-      as(async () => service.getDownloadFileName(30)),
-    ).resolves.toMatch(/30/);
+    await expect(as(async () => service.getDownloadFileName(30))).resolves.toBe(
+      'RGOSGSST49_30_Tepotzotlan_2026-10-20_1000_UTC-06.xlsx',
+    );
     expect(inspections.query.mock.calls[0][1]).toEqual([30]);
   });
 

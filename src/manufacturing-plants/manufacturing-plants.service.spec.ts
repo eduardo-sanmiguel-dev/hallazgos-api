@@ -204,16 +204,4 @@ describe('ManufacturingPlantsService', () => {
     expect(plants.save).not.toHaveBeenCalled();
     expect(plants.update).not.toHaveBeenCalled();
   });
-
-  it('getColombianPlantsIds devuelve los ids de plantas activas de Colombia', async () => {
-    plants.find.mockResolvedValue([
-      buildManufacturingPlant({ id: 2 }),
-      buildManufacturingPlant({ id: 5 }),
-    ]);
-
-    await expect(service.getColombianPlantsIds()).resolves.toEqual([2, 5]);
-    expect(plants.find).toHaveBeenCalledWith({
-      where: { country: { name: 'Colombia' }, isActive: true },
-    });
-  });
 });

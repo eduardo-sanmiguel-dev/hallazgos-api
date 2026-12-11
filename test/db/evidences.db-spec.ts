@@ -11,6 +11,7 @@ import { Evidence } from '../../src/evidences/entities/evidence.entity.js';
 import { Comment } from '../../src/evidences/entities/comments.entity.js';
 import { MainType } from '../../src/main-types/entities/main-type.entity.js';
 import { SecondaryType } from '../../src/secondary-types/entities/secondary-type.entity.js';
+import { Zone } from '../../src/zones/entities/zone.entity.js';
 import { binaryParser } from '../utils/index.js';
 import { createE2eApp, type E2eApp } from './e2e-app.js';
 import { saveEvidence, STATUSES } from './fixtures.js';
@@ -473,6 +474,40 @@ describe('E2E: hallazgos', () => {
       expect(byId.get(noResponsible.id)).toEqual([]);
       expect(byId.get(asResponsible.id)).toEqual([supervisor.id]);
       expect(byId.has(withOtherResponsible.id)).toBe(false);
+    });
+
+    // "Sin zona" del dashboard: el lugar del hallazgo no tiene zona (área).
+    it('"Sin zona" trae solo hallazgos cuyo lugar no tiene zona', async () => {
+      const { plants, users } = e2e.base;
+      const placeWithoutArea = await e2e.dataSource.getRepository(Zone).save({
+        name: 'Patio sin zona',
+        manufacturingPlant: plants.tepotzotlan,
+        createdBy: users.admin,
+      });
+      const withoutArea = await saveEvidence(e2e.dataSource, e2e.base, {
+        zone: placeWithoutArea,
+      });
+      const withArea = await saveEvidence(e2e.dataSource, e2e.base);
+      const ids = [withoutArea.id, withArea.id].join(',');
+      const list = (extra: string, status = 200) =>
+        e2e
+          .call(
+            'get',
+            `/evidences?ids=${ids}${extra}&page=1&limit=100`,
+            e2e.tokens.general,
+          )
+          .expect(status);
+
+      const only = await list('&withoutArea=true');
+      expect(only.body.data.map((e) => e.id)).toEqual([withoutArea.id]);
+      expect(only.body.count).toBe(1);
+      const all = await list('&withoutArea=false');
+      expect(all.body.count).toBe(2);
+      const both = await list(
+        `&withoutArea=true&areaIds=${e2e.base.zone.area.id}`,
+      );
+      expect(both.body).toEqual({ data: [], count: 0 });
+      await list('&withoutArea=si', 400);
     });
 
     it('la lista solo trae hallazgos de las plantas del usuario', async () => {

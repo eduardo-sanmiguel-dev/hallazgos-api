@@ -35,13 +35,13 @@ export class Area {
   @Column({ type: 'double precision', nullable: true })
   zoomLevel?: number | null;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
   @ManyToOne(() => User)
   createdBy: Relation<User>;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 
   @ManyToOne(() => User, { nullable: true })

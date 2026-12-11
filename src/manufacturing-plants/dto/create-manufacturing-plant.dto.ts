@@ -3,7 +3,9 @@ import {
   IsLongitude,
   IsNotEmpty,
   IsNumber,
+  IsOptional,
   IsString,
+  IsTimeZone,
   IsUrl,
 } from 'class-validator';
 
@@ -28,4 +30,10 @@ export class CreateManufacturingPlantDto {
   @IsNumber()
   @IsLongitude()
   lng: number;
+
+  // Zona horaria IANA de la planta (p. ej. America/Bogota): cómo se muestran
+  // sus fechas y dónde empieza su día. Sin ella, America/Mexico_City.
+  @IsOptional()
+  @IsTimeZone()
+  timeZone?: string;
 }

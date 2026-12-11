@@ -1,4 +1,6 @@
-/** Lee fechas ISO sin desplazar al día anterior las que no incluyen hora. */
+import { resolveTimeZone, toWallClock } from './timezone.js';
+
+/** Lee fechas ISO y rechaza días que no existen (p. ej. 2026-02-30). */
 const parseDate = (value: string | Date): Date => {
   if (value instanceof Date) return value;
   if (value === undefined) return new Date();
@@ -14,22 +16,12 @@ const parseDate = (value: string | Date): Date => {
     if (month < 1 || month > 12 || day < 1 || day > lastDay.getUTCDate()) {
       return new Date(NaN);
     }
-
-    // YYYY, YYYY-MM y YYYY-MM-DD representan medianoche local.
-    if (calendar[0] === value) {
-      const date = new Date(0);
-      date.setFullYear(year, month - 1, day);
-      date.setHours(0, 0, 0, 0);
-      return date;
-    }
   }
 
   return new Date(value);
 };
 
-// Nombres fijos en vez de Intl.DateTimeFormat: crear el formateador en cada
-// llamada era lo más caro de armar un correo (varias fechas por aviso), y el
-// mes sale de getMonth(), en la misma zona que el día y la hora.
+// Nombres fijos: el mes sale del mismo cálculo que el día y la hora.
 const MONTHS = [
   'enero',
   'febrero',
@@ -45,15 +37,22 @@ const MONTHS = [
   'diciembre',
 ];
 
-/** Formato español de correos y PDF, en la zona horaria del proceso. */
-export const stringToDateWithTime = (value: string | Date): string => {
+/**
+ * Fecha y hora en español para correos y PDF ("10 de diciembre de 2026 9:06"),
+ * en la zona horaria de la planta (manufacturing_plant."timeZone"), nunca en
+ * la del servidor.
+ */
+export const formatDateTime = (
+  value: string | Date,
+  timeZone: string | null | undefined,
+): string => {
   const date = parseDate(value);
   if (Number.isNaN(date.getTime())) return 'Fecha inválida';
 
-  const month = MONTHS[date.getMonth()];
-  const year = String(date.getFullYear()).padStart(4, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${date.getDate()} de ${month} de ${year} ${date.getHours()}:${minutes}`;
+  const wall = toWallClock(date, resolveTimeZone(timeZone));
+  const year = String(wall.year).padStart(4, '0');
+  const minutes = String(wall.minute).padStart(2, '0');
+  return `${wall.day} de ${MONTHS[wall.month - 1]} de ${year} ${wall.hour}:${minutes}`;
 };
 
 /** Componentes de la duración: las horas no incluyen los días completos. */

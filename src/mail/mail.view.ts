@@ -1,7 +1,7 @@
 import { join } from 'path';
 
 import { Evidence } from '../evidences/entities/evidence.entity.js';
-import { stringToDateWithTime } from '../shared/utils/index.js';
+import { formatDateTime } from '../shared/utils/index.js';
 import { priorityLevelByDays } from '../shared/constants/priority.js';
 import {
   STATUS_CANCEL,
@@ -89,8 +89,12 @@ export const mailTheme = (
   kicker,
 });
 
-const formatDate = (value?: Date | string | null) =>
-  value ? stringToDateWithTime(value) : '';
+/** Fecha y hora en la zona horaria de la planta del hallazgo. */
+const formatDate = (value?: Date | string | null, timeZone?: string | null) =>
+  value ? formatDateTime(value, timeZone) : '';
+
+const plantTimeZone = (evidence: Evidence) =>
+  evidence.manufacturingPlant?.timeZone;
 
 const plural = (days: number) =>
   `${days} ${Math.abs(days) === 1 ? 'día' : 'días'}`;
@@ -111,8 +115,12 @@ const tile = (
 ): TileView => ({ value, hint, dot, valueColor });
 
 /** Fecha en un indicador: "20 oct 2026" con la hora como nota. */
-export const dateTile = (value?: Date | string | null, hint?: string) => {
-  const full = formatDate(value);
+export const dateTile = (
+  value: Date | string | null | undefined,
+  timeZone: string | null | undefined,
+  hint?: string,
+) => {
+  const full = formatDate(value, timeZone);
   // "20 de octubre de 2026 8:05" → día corto y hora.
   const match = /^(\d+) de (\p{L}+) de (\d+) (\d+:\d+)$/u.exec(full);
   if (!match) return tile(full || '—', hint ?? '');
@@ -241,19 +249,19 @@ export const evidenceSteps = (
   const raw = [
     {
       label: 'Registrado',
-      date: formatDate(evidence.createdAt),
+      date: formatDate(evidence.createdAt, plantTimeZone(evidence)),
       person: evidence.user?.name || '',
       reached: true,
     },
     {
       label: 'En proceso',
-      date: formatDate(evidence.startProcessDate),
+      date: formatDate(evidence.startProcessDate, plantTimeZone(evidence)),
       person: evidence.startedBy?.name || '',
       reached: !!evidence.startProcessDate,
     },
     {
       label: 'Solucionado',
-      date: formatDate(evidence.solutionDate),
+      date: formatDate(evidence.solutionDate, plantTimeZone(evidence)),
       person: evidence.closedBy?.name || '',
       reached: !!evidence.solutionDate,
     },

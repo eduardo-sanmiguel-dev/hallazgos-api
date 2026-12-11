@@ -195,7 +195,7 @@ export class EppsService {
           isActive: true,
           manufacturingPlant: { id: In(plantIds) },
         },
-        relations: ['manufacturingPlant', 'manufacturingPlant.country'],
+        relations: ['manufacturingPlant'],
       });
       const byId = new Map(found.map((item) => [Number(item.id), item]));
       const selected = equipments.map((equipment) => {
@@ -237,7 +237,7 @@ export class EppsService {
           epp,
           deliveryDate: plantDeliveryDate(
             deliveredAt,
-            current.manufacturingPlant.country?.name,
+            current.manufacturingPlant.timeZone,
           ),
         })),
       );

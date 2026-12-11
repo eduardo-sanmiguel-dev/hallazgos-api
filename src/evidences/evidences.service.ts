@@ -11,13 +11,12 @@ import {
 import { RequestContextService } from '../shared/services/request-context.service.js';
 
 import {
-  Between,
   type EntityTarget,
   type FindManyOptions,
   type FindOptionsWhere,
   In,
   IsNull,
-  LessThanOrEqual,
+  Raw,
   Repository,
 } from 'typeorm';
 import type {
@@ -58,12 +57,12 @@ import {
 } from './dto/index.js';
 import {
   staticImagePath,
-  stringToDateWithTime,
-  getColombiaNow,
+  formatDateTime,
   formatUtcOffsetLong,
   formatUtcOffsetShort,
   formatWallClock,
   getOffsetMinutes,
+  parseDayBoundary,
   buildAttachmentContentDisposition,
   buildFileNameTimestamp,
   resolveTimeZone,
@@ -78,11 +77,6 @@ import { SecondaryType } from '../secondary-types/entities/secondary-type.entity
 import { Area } from '../areas/entities/area.entity.js';
 import { Zone } from '../zones/entities/zone.entity.js';
 import { Processes } from '../processes/entities/processes.entity.js';
-import {
-  assertStoredDateColumn,
-  storedWallClockToInstant,
-  toEvidenceCountry,
-} from './evidence-storage-timezones.js';
 import {
   canCancelEvidences,
   hasSupervisorOverride,
@@ -116,9 +110,8 @@ interface ExcelEvidenceRow {
   zone: string | null;
   user: string | null;
   process: string | null;
-  country: string | null;
-  createdAt: string | null;
-  solutionDate: string | null;
+  createdAt: Date | null;
+  solutionDate: Date | null;
   supervisors: string | null;
   responsibles: string | null;
 }
@@ -277,68 +270,44 @@ export class EvidencesService {
     private readonly pdfRenderer: PdfRendererService,
   ) {}
 
-  private parseDateFilter(
-    date: string,
-    label: string,
-    isEndDate = false,
-  ): Date {
-    if (typeof date !== 'string' || !/^\d{2}\/\d{2}\/\d{4}$/.test(date))
-      throw new BadRequestException(
-        `${label} debe tener el formato DD/MM/YYYY`,
-      );
-    const [day, month, year] = date.split('/').map(Number);
-    const parsedDate = new Date(year || 0, (month || 1) - 1, day || 0);
-
-    const hasValidShape =
-      !!day &&
-      !!month &&
-      !!year &&
-      parsedDate.getFullYear() === year &&
-      parsedDate.getMonth() === month - 1 &&
-      parsedDate.getDate() === day;
-
-    if (!hasValidShape || Number.isNaN(parsedDate.getTime())) {
-      throw new BadRequestException(
-        `${label} debe tener el formato DD/MM/YYYY`,
-      );
-    }
-
-    if (isEndDate) {
-      parsedDate.setHours(23, 59, 59, 999);
-      return parsedDate;
-    }
-
-    parsedDate.setHours(0, 0, 0, 0);
-    return parsedDate;
-  }
-
+  /**
+   * Filtro de días (DD/MM/YYYY) sobre createdAt en la zona horaria de cada
+   * planta: una lista puede mezclar plantas de zonas distintas y "el 3 de
+   * marzo" empieza a las 00:00 de cada una.
+   */
   private buildCreatedAtFilter(startDate?: string, endDate?: string) {
     if (!startDate && !endDate) return undefined;
 
-    const parsedStartDate = startDate
-      ? this.parseDateFilter(startDate, 'La fecha de inicio')
+    const toDay = (value: string, label: string) =>
+      parseDayBoundary(value, label, 'UTC').toISOString().slice(0, 10);
+    const createdFrom = startDate
+      ? toDay(startDate, 'La fecha de inicio')
       : undefined;
+    const createdTo = endDate ? toDay(endDate, 'La fecha de fin') : undefined;
 
-    const parsedEndDate = endDate
-      ? this.parseDateFilter(endDate, 'La fecha de fin', true)
-      : undefined;
-
-    if (parsedStartDate && parsedEndDate) {
-      if (parsedStartDate > parsedEndDate) {
-        throw new BadRequestException(
-          'La fecha de inicio no puede ser mayor a la fecha de fin',
-        );
-      }
-
-      return Between(parsedStartDate, parsedEndDate);
+    if (createdFrom && createdTo && createdFrom > createdTo) {
+      throw new BadRequestException(
+        'La fecha de inicio no puede ser mayor a la fecha de fin',
+      );
     }
 
-    if (parsedStartDate) {
-      return Between(parsedStartDate, new Date());
-    }
-
-    // Solo queda la fecha de fin (sin ninguna se salió al inicio).
-    return LessThanOrEqual(parsedEndDate);
+    return Raw(
+      (column) => {
+        const alias = column
+          .slice(0, column.lastIndexOf('.'))
+          .replace(/"/g, '');
+        const plantZone = `(SELECT mp."timeZone" FROM manufacturing_plant mp WHERE mp.id = "${alias}"."manufacturingPlantId")`;
+        return [
+          createdFrom &&
+            `${column} >= CAST(:createdFrom AS date)::timestamp AT TIME ZONE ${plantZone}`,
+          createdTo &&
+            `${column} < (CAST(:createdTo AS date) + 1)::timestamp AT TIME ZONE ${plantZone}`,
+        ]
+          .filter(Boolean)
+          .join(' AND ');
+      },
+      { createdFrom, createdTo },
+    );
   }
 
   private parseMainTypeIds(mainTypeIds?: string): number[] {
@@ -564,11 +533,6 @@ export class EvidencesService {
       supervisorId: supervisor,
     });
 
-    const colombianIds =
-      await this.manufacturingPlantsService.getColombianPlantsIds();
-
-    const createdAt = getColombiaNow(colombianIds, manufacturingPlantId);
-
     const evidenceCurrent = await repository.save(
       repository.create({
         imgEvidence,
@@ -581,8 +545,6 @@ export class EvidencesService {
         supervisors,
         responsibles,
         status: STATUS_OPEN,
-        createdAt,
-        updatedAt: createdAt,
         description: description || '',
         priorityDays: priorityDays || null,
       }),
@@ -798,12 +760,7 @@ export class EvidencesService {
       throw new BadRequestException(MISSING_EVIDENCE_MESSAGE);
     }
 
-    const colombianIds =
-      await this.manufacturingPlantsService.getColombianPlantsIds();
-    const solutionDate = getColombiaNow(
-      colombianIds,
-      evidence.manufacturingPlant.id,
-    );
+    const solutionDate = new Date();
 
     // Antes de guardar: después del cambio de estado nada debe fallar (un
     // reintento con la misma clave de idempotencia no sabría si se guardó).
@@ -865,12 +822,7 @@ export class EvidencesService {
       );
     }
 
-    const colombianIds =
-      await this.manufacturingPlantsService.getColombianPlantsIds();
-    const startProcessDate = getColombiaNow(
-      colombianIds,
-      evidence.manufacturingPlant.id,
-    );
+    const startProcessDate = new Date();
 
     const evidenceUpdated = await this.transition(
       evidence,
@@ -936,9 +888,7 @@ export class EvidencesService {
       }),
     );
 
-    await this.evidenceRepository.update(id, {
-      updatedAt: new Date(),
-    });
+    await this.evidenceRepository.update(id, { updatedAt: new Date() });
 
     return this.findOne(id);
   }
@@ -983,6 +933,7 @@ export class EvidencesService {
       secondaryTypeIds,
       area,
       areaIds,
+      withoutArea,
       zone,
       zoneIds,
       process: processId,
@@ -1057,11 +1008,14 @@ export class EvidencesService {
       },
       {
         field: 'Zonas',
-        values: await namesByIds(
-          Area,
-          withSingle(this.parseAreaIds(areaIds), area && Number(area)),
-          inOwnPlant,
-        ),
+        values: [
+          ...(await namesByIds(
+            Area,
+            withSingle(this.parseAreaIds(areaIds), area && Number(area)),
+            inOwnPlant,
+          )),
+          ...(withoutArea === 'true' ? ['Sin zona'] : []),
+        ],
       },
       {
         field: 'Lugar',
@@ -1158,9 +1112,6 @@ export class EvidencesService {
       { key: 'responsibles', header: 'Responsables' },
       { key: 'process', header: 'Proceso' },
     ];
-    headers
-      .filter(({ isDate }) => isDate)
-      .forEach(({ key }) => assertStoredDateColumn(key));
 
     const rows = await this.findForExcel(queryEvidenceDto);
     const excelFilters = await this.buildExcelFilters(queryEvidenceDto);
@@ -1171,15 +1122,9 @@ export class EvidencesService {
       isDate?: boolean,
     ) => {
       if (isDate) {
-        // Hora de pared guardada: evita convertir dos veces la zona del driver.
-        const stored = row[key] as string | null;
-        if (!stored) return null;
-        assertStoredDateColumn(key);
-        const instant = storedWallClockToInstant(
-          key,
-          toEvidenceCountry(row.country),
-          stored,
-        );
+        // timestamptz: instante exacto, en la zona de quien descarga.
+        const instant = row[key] as Date | null;
+        if (!instant) return null;
         return wallClockToExcelSerial(toWallClock(instant, timeZone));
       }
       if (key === 'id') return Number(row.id);
@@ -1432,7 +1377,10 @@ export class EvidencesService {
           text: evidence.status,
           style: evidence.status === 'Cerrado' ? 'signature' : '',
         },
-        stringToDateWithTime(evidence.createdAt),
+        formatDateTime(
+          evidence.createdAt,
+          evidence.manufacturingPlant?.timeZone,
+        ),
         imageCell(thumbnails[index * 2]),
         imageCell(thumbnails[index * 2 + 1]),
       ]);
@@ -1482,6 +1430,7 @@ export class EvidencesService {
       secondaryTypeIds,
       area,
       areaIds,
+      withoutArea,
       zone,
       zoneIds,
       process,
@@ -1525,6 +1474,12 @@ export class EvidencesService {
     }
 
     const uniqueAreaIds = Array.from(new Set(scopedAreaIds));
+    const onlyWithoutArea = withoutArea === 'true';
+
+    // "Sin zona" y zonas a la vez: ningún hallazgo cumple ambas cosas.
+    if (onlyWithoutArea && uniqueAreaIds.length > 0) {
+      return null;
+    }
 
     const scopedZoneIds = this.parseZoneIds(zoneIds);
 
@@ -1572,6 +1527,8 @@ export class EvidencesService {
     const scopedZoneFilter = {
       ...(uniqueZoneIds.length > 0 && { id: In(uniqueZoneIds) }),
       ...(uniqueAreaIds.length > 0 && { area: { id: In(uniqueAreaIds) } }),
+      // Como "Sin zona" del dashboard (LEFT JOIN): lugar sin zona.
+      ...(onlyWithoutArea && { area: IsNull() }),
     };
 
     const where: FindOptionsWhere<Evidence> = {
@@ -1650,9 +1607,8 @@ export class EvidencesService {
               z.name AS zone,
               u.name AS "user",
               pr.name AS process,
-              c.name AS country,
-              e."createdAt"::text AS "createdAt",
-              e."solutionDate"::text AS "solutionDate",
+              e."createdAt",
+              e."solutionDate",
               (SELECT string_agg(su.name, ', ' ORDER BY su.id)
                  FROM evidence_supervisors_user link
                  JOIN "user" su ON su.id = link."userId"
@@ -1664,7 +1620,6 @@ export class EvidencesService {
                   AND ($2::int[] IS NULL OR ru.id = ANY($2))) AS responsibles
          FROM evidence e
          JOIN manufacturing_plant mp ON mp.id = e."manufacturingPlantId"
-         LEFT JOIN countries c ON c.id = mp."countryId"
          LEFT JOIN main_type mt ON mt.id = e."mainTypeId"
          LEFT JOIN secondary_type st ON st.id = e."secondaryTypeId"
          LEFT JOIN zones z ON z.id = e."zoneId"
@@ -1690,8 +1645,8 @@ export class EvidencesService {
         'Seleccione el período a exportar: fecha de inicio y fecha de fin',
       );
     }
-    const start = this.parseDateFilter(startDate, 'La fecha de inicio');
-    const end = this.parseDateFilter(endDate, 'La fecha de fin', true);
+    const start = parseDayBoundary(startDate, 'La fecha de inicio', 'UTC');
+    const end = parseDayBoundary(endDate, 'La fecha de fin', 'UTC', true);
     if (start > end) {
       throw new BadRequestException(
         'La fecha de inicio no puede ser mayor a la fecha de fin',
@@ -1868,13 +1823,7 @@ export class EvidencesService {
       }
     }
 
-    // Hora local de la planta, como startProcessDate.
-    const colombianIds =
-      await this.manufacturingPlantsService.getColombianPlantsIds();
-    const reassignedAt = getColombiaNow(
-      colombianIds,
-      evidence.manufacturingPlant.id,
-    );
+    const reassignedAt = new Date();
 
     {
       const current = await repository.findOne({
@@ -1898,7 +1847,8 @@ export class EvidencesService {
       await repository.save({
         id: evidence.id,
         responsibles: nextResponsibles,
-        updatedAt: new Date(),
+        // Hora de la planta (antes new Date(): hora de México en Colombia).
+        updatedAt: reassignedAt,
         // Quién hizo esta reasignación (antes no se registraba).
         reassignedBy: { id: requestUser.id } as User,
         reassignedAt,
@@ -1950,7 +1900,11 @@ export class EvidencesService {
       current,
       [STATUS_OPEN, STATUS_IN_PROGRESS],
       'cancelar',
-      { isActive: false, status: STATUS_CANCEL, updatedAt: new Date() },
+      {
+        isActive: false,
+        status: STATUS_CANCEL,
+        updatedAt: new Date(),
+      },
       repository,
     );
 

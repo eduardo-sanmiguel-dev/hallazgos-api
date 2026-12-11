@@ -195,7 +195,7 @@ describe('EppsService', () => {
       equipments.find.mockResolvedValue(
         [withFrequency, withoutFrequency].map((base) => ({
           ...base,
-          manufacturingPlant: { id: 1, country: { name: 'Colombia' } },
+          manufacturingPlant: { id: 1, timeZone: 'America/Bogota' },
         })) as never,
       );
       epps.save.mockImplementation(
@@ -262,7 +262,7 @@ describe('EppsService', () => {
       equipments.find.mockResolvedValue([
         {
           ...withoutFrequency,
-          manufacturingPlant: { id: 1, country: { name: 'México' } },
+          manufacturingPlant: { id: 1, timeZone: 'America/Mexico_City' },
         },
       ] as never);
 
@@ -278,7 +278,7 @@ describe('EppsService', () => {
       equipments.find.mockResolvedValue([
         {
           ...withFrequency,
-          manufacturingPlant: { id: 1, country: { name: 'México' } },
+          manufacturingPlant: { id: 1, timeZone: 'America/Mexico_City' },
         },
       ] as never);
       await expect(as(() => service.create(dto))).rejects.toThrow(
@@ -292,7 +292,7 @@ describe('EppsService', () => {
       equipments.find.mockResolvedValue([
         {
           id: 3,
-          manufacturingPlant: { id: 2, country: { name: 'Colombia' } },
+          manufacturingPlant: { id: 2, timeZone: 'America/Bogota' },
         },
       ] as Equipment[]);
       await expect(as(() => service.create(dto))).rejects.toThrow(

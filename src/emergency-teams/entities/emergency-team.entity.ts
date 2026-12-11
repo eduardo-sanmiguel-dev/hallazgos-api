@@ -64,13 +64,13 @@ export class EmergencyTeam {
   @ManyToOne(() => User)
   createdBy: Relation<User>;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
   @ManyToOne(() => User)
   updatedBy?: Relation<User>;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 
   @ManyToOne(

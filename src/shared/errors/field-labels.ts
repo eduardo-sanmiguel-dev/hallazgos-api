@@ -57,6 +57,7 @@ export const FIELD_LABELS: Record<string, string> = {
   coordinateY: 'Coordenada Y',
   zoomLevel: 'Nivel de acercamiento',
   withArea: 'Con área',
+  withoutArea: 'Sin zona',
   lat: 'Latitud',
   lng: 'Longitud',
   link: 'Link',
