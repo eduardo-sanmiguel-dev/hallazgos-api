@@ -60,3 +60,6 @@ src/files/*temp-image.png
 
 # Clave del Redis de caché (se copia de infra/cache/redis.conf.example).
 infra/cache/redis.conf
+
+# Estado incremental de TypeScript (lo borra y regenera nest build).
+*.tsbuildinfo
