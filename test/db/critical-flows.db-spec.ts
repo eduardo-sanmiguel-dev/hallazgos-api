@@ -142,10 +142,14 @@ describe('Flujos críticos con PostgreSQL', () => {
   });
 
   it('no permite leer, editar ni desactivar empleados de plantas ajenas', async () => {
-    // Editar y desactivar es de administradores: uno de la otra planta.
+    // Lecturas exigen acceso EPP y escrituras exigen administrador: probamos con
+    // un administrador de la otra planta (404) y con General de la misma (403).
     const adminColombia = await e2e.sessionsFor.adminColombia();
     await e2e
-      .call('get', '/employees/' + employee.id, e2e.tokens.generalColombia)
+      .call('get', '/employees/' + employee.id, e2e.tokens.general)
+      .expect(403);
+    await e2e
+      .call('get', '/employees/' + employee.id, adminColombia)
       .expect(404);
     await e2e
       .call('patch', '/employees/' + employee.id, adminColombia)
@@ -237,13 +241,19 @@ describe('Flujos críticos con PostgreSQL', () => {
       .call('post', '/auth/login-restore-password')
       .send({ email: user.email, token, password: 'Reutilizada-1' })
       .expect(401);
-    await e2e.call('get', '/users/supervisors', token).expect(401);
+    await e2e
+      .call('get', '/users/get-information-current-user', token)
+      .expect(401);
 
     // Restablecer la contraseña cierra las demás sesiones: la que abrió el
     // arranque ya no sirve y la nueva sí. Las pruebas siguientes usan la nueva.
-    await e2e.call('get', '/users/supervisors', e2e.tokens.general).expect(401);
+    await e2e
+      .call('get', '/users/get-information-current-user', e2e.tokens.general)
+      .expect(401);
     const newSession = tokenFromCookie(results[winner]);
-    await e2e.call('get', '/users/supervisors', newSession).expect(200);
+    await e2e
+      .call('get', '/users/get-information-current-user', newSession)
+      .expect(200);
     e2e.tokens.general = newSession;
   });
 

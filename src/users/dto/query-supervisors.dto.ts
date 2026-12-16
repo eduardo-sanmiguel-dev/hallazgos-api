@@ -1,19 +1,15 @@
-import { IsPositive, ValidateIf } from 'class-validator';
+import { IsInt, IsPositive } from 'class-validator';
 
 /**
- * Filtros de GET /users/supervisors. Con planta y zona responde solo los
- * supervisores de esa zona, sin relaciones (formulario de nuevo hallazgo);
- * sin ellos, la lista completa como antes.
+ * Filtros obligatorios de GET /users/supervisors: planta y zona para listar
+ * únicamente los supervisores de esa zona (formulario de nuevo hallazgo).
  */
 export class QuerySupervisorsDto {
-  // Obligatoria si llega zoneId: una zona sola no basta para acotar.
-  @ValidateIf((query: QuerySupervisorsDto) => query.zoneId !== undefined)
+  @IsInt()
   @IsPositive()
-  manufacturingPlantId?: number;
+  manufacturingPlantId: number;
 
-  @ValidateIf(
-    (query: QuerySupervisorsDto) => query.manufacturingPlantId !== undefined,
-  )
+  @IsInt()
   @IsPositive()
-  zoneId?: number;
+  zoneId: number;
 }

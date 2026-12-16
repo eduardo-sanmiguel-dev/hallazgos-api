@@ -112,7 +112,7 @@ describe('E2E: auth', () => {
       });
       // No cerró la sesión: la acción no se ejecutó.
       await e2e
-        .call('get', '/users/supervisors', e2e.tokens.general)
+        .call('get', '/users/get-information-current-user', e2e.tokens.general)
         .expect(200);
     });
 
@@ -126,7 +126,7 @@ describe('E2E: auth', () => {
         .set('Authorization', `Bearer ${e2e.tokens.general}`)
         .expect(403, /FORBIDDEN_ORIGIN/);
       await e2e
-        .call('get', '/users/supervisors', e2e.tokens.general)
+        .call('get', '/users/get-information-current-user', e2e.tokens.general)
         .expect(200);
     });
 
@@ -163,16 +163,20 @@ describe('E2E: auth', () => {
 
     it('un GET desde otro sitio no se bloquea aquí (CORS decide si se lee)', async () => {
       await request(e2e.server)
-        .get('/api/v1/users/supervisors')
+        .get('/api/v1/users/get-information-current-user')
         .set('Origin', 'https://sitio-malicioso.example')
         .set('Authorization', `Bearer ${e2e.tokens.general}`)
         .expect(200);
     });
 
     it('sin token responde 401 y con un token alterado también', async () => {
-      await e2e.call('get', '/users/supervisors').expect(401);
+      await e2e.call('get', '/users/get-information-current-user').expect(401);
       await e2e
-        .call('get', '/users/supervisors', `${e2e.tokens.general}x`)
+        .call(
+          'get',
+          '/users/get-information-current-user',
+          `${e2e.tokens.general}x`,
+        )
         .expect(401);
     });
 
@@ -224,7 +228,7 @@ describe('E2E: auth', () => {
   describe('POST /auth/logout-all', () => {
     const email = 'general.co@hallazgos.test';
     const protectedRoute = (token: string) =>
-      e2e.call('get', '/users/supervisors', token);
+      e2e.call('get', '/users/get-information-current-user', token);
 
     it('sin sesión responde 401', async () => {
       await e2e.call('post', '/auth/logout-all').expect(401);

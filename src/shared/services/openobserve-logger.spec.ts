@@ -107,6 +107,55 @@ describe('OpenObserveLogger', () => {
     expect(sentBatch(fetchFn)[0]).toMatchObject({ level: 'warn' });
   });
 
+  it('envía mail_heartbeat a OpenObserve sin escribirlo en stdout (mail-out.log)', async () => {
+    const { logger, fetchFn } = createLogger();
+    const heartbeat = {
+      component: 'mail-worker',
+      event: 'mail_heartbeat',
+      pending: 0,
+      blocked: 0,
+      review: 0,
+      oldest_seconds: 0,
+    };
+
+    logger.log(heartbeat, 'MailWorker');
+    await logger.flush();
+
+    expect(process.stdout.write).not.toHaveBeenCalled();
+    expect(sentBatch(fetchFn)).toEqual([
+      expect.objectContaining({
+        level: 'log',
+        context: 'MailWorker',
+        component: 'mail-worker',
+        event: 'mail_heartbeat',
+        pending: 0,
+        blocked: 0,
+        review: 0,
+        oldest_seconds: 0,
+        message: JSON.stringify(heartbeat),
+      }),
+    ]);
+  });
+
+  it('sigue imprimiendo otros eventos de MailWorker en consola', async () => {
+    const { logger, fetchFn } = createLogger();
+
+    logger.log(
+      { component: 'mail-worker', event: 'mail_worker_ready' },
+      'MailWorker',
+    );
+    logger.error(
+      { component: 'mail-worker', event: 'mail_heartbeat', pending: 5 },
+      undefined,
+      'MailWorker',
+    );
+    await logger.flush();
+
+    expect(process.stdout.write).toHaveBeenCalled();
+    expect(process.stderr.write).toHaveBeenCalled();
+    expect(sentBatch(fetchFn)).toHaveLength(2);
+  });
+
   it('convierte errores y objetos en texto', async () => {
     const { logger, fetchFn } = createLogger();
     const circular: Record<string, unknown> = {};

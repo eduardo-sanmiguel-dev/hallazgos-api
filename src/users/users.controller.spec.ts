@@ -2,6 +2,8 @@ import { ForbiddenException } from '@nestjs/common';
 
 import {
   buildAdmin,
+  buildManufacturingPlant,
+  buildUser,
   createHttpTestApp,
   describeCrudContract,
   mockProvider,
@@ -83,14 +85,21 @@ describe('UsersController: rutas fijas', () => {
     const http = await createHttpTestApp({
       controllers: [UsersController],
       providers: [mockProvider(UsersService)],
+      user: buildUser({
+        manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
+      }),
     });
     const service = http.get(UsersService);
 
     await http.http().get('/users/get-information-current-user').expect(200);
-    await http.http().get('/users/supervisors').expect(200);
+    await http
+      .http()
+      .get('/users/supervisors')
+      .query({ manufacturingPlantId: 1, zoneId: 10 })
+      .expect(200);
 
     expect(service.getInformationCurrentUser).toHaveBeenCalled();
-    expect(service.getSupervisors).toHaveBeenCalled();
+    expect(service.getZoneSupervisors).toHaveBeenCalledWith(1, 10);
     expect(service.findOne).not.toHaveBeenCalled();
     await http.close();
   });
@@ -104,6 +113,9 @@ describe('UsersController: GET /users/supervisors', () => {
     http = await createHttpTestApp({
       controllers: [UsersController],
       providers: [mockProvider(UsersService)],
+      user: buildUser({
+        manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
+      }),
     });
     service = http.get(UsersService);
   });
@@ -112,27 +124,39 @@ describe('UsersController: GET /users/supervisors', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('con planta y zona pide solo los supervisores de esa zona', async () => {
-    service.getZoneSupervisors.mockResolvedValue([{ id: 5 }] as never);
+    service.getZoneSupervisors.mockResolvedValue([
+      { id: 5, name: 'Ana' },
+    ] as never);
 
     await http
       .http()
       .get('/users/supervisors')
       .query({ manufacturingPlantId: 1, zoneId: 10 })
-      .expect(200, [{ id: 5 }]);
+      .expect(200, [{ id: 5, name: 'Ana' }]);
 
     expect(service.getZoneSupervisors).toHaveBeenCalledWith(1, 10);
-    expect(service.getSupervisors).not.toHaveBeenCalled();
+  });
+
+  it('responde 404 con una planta ajena sin llamar al servicio', async () => {
+    await http
+      .http()
+      .get('/users/supervisors')
+      .query({ manufacturingPlantId: 2, zoneId: 10 })
+      .expect(404);
+
+    expect(service.getZoneSupervisors).not.toHaveBeenCalled();
   });
 
   it.each([
+    ['sin filtros', {}],
     ['zona sin planta', { zoneId: 10 }],
     ['planta sin zona', { manufacturingPlantId: 1 }],
     ['ids no numéricos', { manufacturingPlantId: 'x', zoneId: 10 }],
+    ['ids decimales', { manufacturingPlantId: 1.5, zoneId: 10 }],
   ])('responde 400 con %s', async (_c, query) => {
     await http.http().get('/users/supervisors').query(query).expect(400);
 
     expect(service.getZoneSupervisors).not.toHaveBeenCalled();
-    expect(service.getSupervisors).not.toHaveBeenCalled();
   });
 });
 

@@ -1,9 +1,12 @@
 import {
   buildAdmin,
+  buildSupervisor,
+  buildUser,
   createHttpTestApp,
   describeCrudContract,
   mockProvider,
 } from '../../test/utils/index.js';
+import { EPP_USER_EMAILS } from '../epps/epp-access.js';
 import { EmployeesController } from './employees.controller.js';
 import { EmployeesService } from './employees.service.js';
 
@@ -87,7 +90,6 @@ describe('EmployeesController: catálogos', () => {
     expect(service.create.mock.calls[0][0].birthdate).toBeInstanceOf(Date);
     await http.close();
   });
-
 });
 
 describe('EmployeesController: paginación', () => {
@@ -123,5 +125,69 @@ describe('EmployeesController: paginación', () => {
       .query({ page: 1, limit: 500 })
       .expect(400);
     expect(http.get(EmployeesService).findAll).not.toHaveBeenCalled();
+  });
+});
+
+describe('EmployeesController: permisos de lectura', () => {
+  it.each([
+    ['General', buildUser()],
+    ['Supervisor', buildSupervisor()],
+  ])('rechaza los GET para %s sin llamar al servicio', async (_label, user) => {
+    const http = await createHttpTestApp({
+      controllers: [EmployeesController],
+      providers: [mockProvider(EmployeesService)],
+      user,
+    });
+    const service = http.get(EmployeesService);
+    try {
+      await http.http().get('/employees').expect(403);
+      await http
+        .http()
+        .get('/employees')
+        .query({ view: 'options' })
+        .expect(403);
+      await http.http().get('/employees/catalogs').expect(403);
+      await http.http().get('/employees/positions').expect(403);
+      await http.http().get('/employees/5').expect(403);
+
+      expect(service.findAll).not.toHaveBeenCalled();
+      expect(service.findCatalogs).not.toHaveBeenCalled();
+      expect(service.findPositions).not.toHaveBeenCalled();
+      expect(service.findOne).not.toHaveBeenCalled();
+    } finally {
+      await http.close();
+    }
+  });
+
+  it('permite los GET al correo autorizado de EPP pero rechaza escrituras', async () => {
+    const http = await createHttpTestApp({
+      controllers: [EmployeesController],
+      providers: [mockProvider(EmployeesService)],
+      user: buildUser({ email: EPP_USER_EMAILS[0] }),
+    });
+    const service = http.get(EmployeesService);
+    service.findAll.mockResolvedValue([] as never);
+    service.findCatalogs.mockResolvedValue({ areas: [] } as never);
+    service.findPositions.mockResolvedValue([]);
+    service.findOne.mockResolvedValue({ id: 5 } as never);
+    try {
+      await http
+        .http()
+        .get('/employees')
+        .query({ view: 'options' })
+        .expect(200);
+      await http.http().get('/employees/catalogs').expect(200);
+      await http.http().get('/employees/positions').expect(200);
+      await http.http().get('/employees/5').expect(200);
+      await http.http().post('/employees').send(valid).expect(403);
+      await http.http().patch('/employees/5').send({ name: 'Ana' }).expect(403);
+      await http.http().delete('/employees/5').expect(403);
+
+      expect(service.create).not.toHaveBeenCalled();
+      expect(service.update).not.toHaveBeenCalled();
+      expect(service.remove).not.toHaveBeenCalled();
+    } finally {
+      await http.close();
+    }
   });
 });

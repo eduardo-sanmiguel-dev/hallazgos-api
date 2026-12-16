@@ -12,7 +12,7 @@ Gemba Walk, CIAEL, colaboradores, catálogos y dashboards. La consume
 
 ## Requisitos
 
-- Node 24 o superior (CI usa 24; producción, 26) y **pnpm 12.16.1** (`packageManager`).
+- Node 26 (CI y producción) y **pnpm 12.16.1** (`packageManager`).
 - PostgreSQL local con una base de desarrollo.
 - Redis, solo si se van a enviar correos en local.
 - Docker Desktop en modo Linux para el hook de `git push` (ver [Validaciones antes del push](#validaciones-antes-del-push)).
@@ -142,7 +142,7 @@ las credenciales de `.env.development`. Detalles en `test/db/README.md`.
 ### Validaciones antes del push
 
 Con Docker Desktop iniciado en modo Linux, `git push` ejecuta en contenedores
-Node 24 y la versión de pnpm fijada en `packageManager`. Instala dependencias
+Node 26 y la versión de pnpm fijada en `packageManager`. Instala dependencias
 con `--frozen-lockfile` y corre los mismos comandos compartidos con Actions:
 TypeScript, unitarias con cobertura y sus umbrales, HTTP, pruebas de PostgreSQL,
 compilación y pruebas del worker de correo con Redis y SMTP controlado.

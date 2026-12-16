@@ -79,11 +79,7 @@ describe('E2E: EPP y equipos', () => {
       .expect(201, { message: 'EPP created successfully' });
 
     const res = await e2e
-      .call(
-        'get',
-        '/epps?manufacturingPlantId=1&page=1&limit=10',
-        eppUser,
-      )
+      .call('get', '/epps?manufacturingPlantId=1&page=1&limit=10', eppUser)
       .expect(200);
 
     expect(res.body.count).toBe(1);
@@ -362,11 +358,7 @@ describe('E2E: EPP y equipos', () => {
 
     it('descargar el formato de un empleado de otra planta o sin EPP responde 404', async () => {
       await e2e
-        .call(
-          'get',
-          `/epps/download/file/${employeeColombia.id}`,
-          eppUser,
-        )
+        .call('get', `/epps/download/file/${employeeColombia.id}`, eppUser)
         .expect(404);
       await e2e
         .call(
@@ -470,14 +462,19 @@ describe('E2E: EPP y equipos', () => {
         'Luis Gómez',
       ]);
 
-      // General solo tiene Tepotzotlán.
+      // El usuario de EPP solo tiene Tepotzotlán.
       const mine = await e2e
-        .call('get', '/employees?view=options', e2e.tokens.general)
+        .call('get', '/employees?view=options', eppUser)
         .expect(200);
       expect(mine.body.map(({ name }) => name)).toEqual([
         'Ana Pérez',
         'Beto Ruiz',
       ]);
+
+      // Un usuario sin acceso a EPP no puede consultar colaboradores.
+      await e2e
+        .call('get', '/employees?view=options', e2e.tokens.general)
+        .expect(403);
     });
   });
 });

@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 
 import { AdminGuard } from '../shared/guards/admin.guard.js';
+import { UserPlantPipe } from '../shared/pipes/index.js';
 
 import { UsersService } from './users.service.js';
 import {
@@ -46,12 +47,10 @@ export class UsersController {
 
   @Get('/supervisors')
   getSupervisors(
-    @Query() { manufacturingPlantId, zoneId }: QuerySupervisorsDto,
+    @Query() { zoneId }: QuerySupervisorsDto,
+    @Query('manufacturingPlantId', UserPlantPipe) manufacturingPlantId: number,
   ) {
-    // Sin filtros, la lista completa como antes (compatibilidad al desplegar).
-    return zoneId
-      ? this.usersService.getZoneSupervisors(manufacturingPlantId, zoneId)
-      : this.usersService.getSupervisors();
+    return this.usersService.getZoneSupervisors(manufacturingPlantId, zoneId);
   }
 
   @Get(':id')

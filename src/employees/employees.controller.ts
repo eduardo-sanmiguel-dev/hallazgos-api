@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AdminGuard } from '../shared/guards/admin.guard.js';
+import { EppAccessGuard } from '../shared/guards/epp-access.guard.js';
 
 import { EmployeesService } from './employees.service.js';
 import {
@@ -31,6 +32,7 @@ export class EmployeesController {
   }
 
   @Get()
+  @UseGuards(EppAccessGuard)
   findAll(@Query() filtersEmployeeDto: FiltersEmployeeDto) {
     // Selectores (view=options): la lista ligera completa. La tabla, siempre
     // paginada (sin page/limit, la primera página).
@@ -42,16 +44,19 @@ export class EmployeesController {
   }
 
   @Get('catalogs')
+  @UseGuards(EppAccessGuard)
   findCatalogs() {
     return this.employeesService.findCatalogs();
   }
 
   @Get('positions')
+  @UseGuards(EppAccessGuard)
   findPositions() {
     return this.employeesService.findPositions();
   }
 
   @Get(':id')
+  @UseGuards(EppAccessGuard)
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.employeesService.findOne(id);
   }

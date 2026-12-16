@@ -1,12 +1,12 @@
-import { buildAdmin } from '../test/utils/index.js';
-/**
- * Contrato HTTP de brigadas (equipos de emergencia), ICS y reglas de vida.
- */
 import {
+  buildAdmin,
+  buildSupervisor,
+  buildUser,
   createHttpTestApp,
   describeCrudContract,
   mockProvider,
 } from '../test/utils/index.js';
+import { EPP_USER_EMAILS } from './epps/epp-access.js';
 import { EmergencyTeamsController } from './emergency-teams/emergency-teams.controller.js';
 import { EmergencyTeamsService } from './emergency-teams/emergency-teams.service.js';
 import { IcsController } from './ics/ics.controller.js';
@@ -96,6 +96,37 @@ describe('IcsController (HTTP)', () => {
     expect(service.remove).toHaveBeenCalledWith(4);
     await http.close();
   });
+
+  it.each([
+    ['General', buildUser()],
+    ['Supervisor', buildSupervisor()],
+    ['usuario EPP', buildUser({ email: EPP_USER_EMAILS[0] })],
+  ])(
+    'rechaza todas las rutas (incluidas lecturas) para %s',
+    async (_label, user) => {
+      const http = await createHttpTestApp({
+        user,
+        controllers: [IcsController],
+        providers: [mockProvider(IcsService)],
+      });
+      const service = http.get(IcsService);
+      try {
+        await http.http().get('/ics').expect(403);
+        await http.http().get('/ics/catalogs').expect(403);
+        await http.http().get('/ics/4').expect(403);
+        await http.http().post('/ics').send({}).expect(403);
+        await http.http().delete('/ics/4').expect(403);
+
+        expect(service.findAll).not.toHaveBeenCalled();
+        expect(service.catalogs).not.toHaveBeenCalled();
+        expect(service.findOne).not.toHaveBeenCalled();
+        expect(service.create).not.toHaveBeenCalled();
+        expect(service.remove).not.toHaveBeenCalled();
+      } finally {
+        await http.close();
+      }
+    },
+  );
 });
 
 describe('RulesOfLifeController (HTTP)', () => {

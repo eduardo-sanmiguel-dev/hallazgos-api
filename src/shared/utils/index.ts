@@ -20,10 +20,14 @@ export const formatDateToDDMMYYYY = (dateString: string) => {
  * `evidences/foto.jpg`), o null si no existe o sale de la carpeta.
  */
 export function staticImagePath(img: string): string | null {
-  return safeFilePath(
-    path.join(process.cwd(), 'public', 'static', 'images'),
-    img,
-  );
+  const imagesRoot = path.join(process.cwd(), 'public', 'static', 'images');
+  if (img.startsWith('evidences/')) {
+    return safeFilePath(
+      path.join(imagesRoot, 'evidences'),
+      img.slice('evidences/'.length),
+    );
+  }
+  return safeFilePath(imagesRoot, img);
 }
 
 export function calculateAge(birthDate: string | Date): number {

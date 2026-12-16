@@ -726,6 +726,50 @@ describe('UsersService', () => {
         new NotFoundException('Usuario #9 no encontrado'),
       );
     });
+
+    // pg marca obsoleto (y quitará en pg 9) consultar en una conexión que ya
+    // está ejecutando otra: TypeORM lo hacía con relationLoadStrategy 'query'.
+    it('carga zonas y procesos aparte, una consulta tras otra (nunca en paralelo)', async () => {
+      users.findOne.mockResolvedValue(buildUser({ id: 9 }));
+      let inFlight = 0;
+      let maxInFlight = 0;
+      users.find.mockImplementation((async () => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        return [
+          buildUser({
+            id: 9,
+            zones: [{ id: 10, name: 'Almacén' }] as never,
+            processes: [{ id: 20, name: 'Producción' }] as never,
+          }),
+        ];
+      }) as never);
+
+      const user = await service.findOne(9);
+
+      expect(users.find.mock.calls.map(([args]) => args.relations)).toEqual([
+        ['zones', 'zones.manufacturingPlant'],
+        ['processes', 'processes.manufacturingPlant'],
+      ]);
+      expect(maxInFlight).toBe(1);
+      expect(user.zones.map(({ id }) => id)).toEqual([10]);
+      expect(user.processes.map(({ id }) => id)).toEqual([20]);
+    });
+
+    it('ignora filas de relaciones de usuarios que no están en la lista', async () => {
+      users.findOne.mockResolvedValue(buildUser({ id: 9 }));
+      users.find.mockResolvedValue([
+        buildUser({ id: 9, zones: [zone] as never }),
+        buildUser({ id: 99, zones: [zone] as never }),
+      ]);
+
+      const user = await service.findOne(9);
+
+      expect(user.id).toBe(9);
+      expect(user.zones).toEqual([zone]);
+    });
   });
 
   describe('findManyByIds', () => {
@@ -792,112 +836,13 @@ describe('UsersService', () => {
     });
   });
 
-  describe('getSupervisors', () => {
-    it('devuelve los supervisores de las plantas del usuario en sesión', async () => {
-      const me = buildUser({
-        manufacturingPlants: [
-          buildManufacturingPlant({ id: 1 }),
-          buildManufacturingPlant({ id: 2 }),
-        ],
-      });
-
-      await runAsUser(me, () => service.getSupervisors());
-
-      const { where, order } = users.find.mock.calls[0][0] as {
-        where: Record<string, unknown>;
-        order: unknown;
-      };
-      expect(where).toMatchObject({ isActive: true, role: ROLE_SUPERVISOR });
-      expect(
-        operand((where.manufacturingPlants as { id: unknown }).id),
-      ).toEqual([1, 2]);
-      expect(order).toEqual({ name: 'ASC' });
-    });
-
-    it('cada supervisor trae solo las plantas del usuario en sesión', async () => {
-      const me = buildUser({
-        manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
-      });
-      users.find.mockResolvedValue([
-        buildUser({
-          manufacturingPlants: [
-            buildManufacturingPlant({ id: 1 }),
-            buildManufacturingPlant({ id: 2 }),
-          ],
-        }),
-      ]);
-
-      const [supervisor] = await runAsUser(me, () => service.getSupervisors());
-
-      expect(supervisor.manufacturingPlants.map((p) => p.id)).toEqual([1]);
-    });
-
-    // pg marca obsoleto (y quitará en pg 9) consultar en una conexión que ya
-    // está ejecutando otra: TypeORM lo hacía con relationLoadStrategy 'query'.
-    it('carga zonas y procesos aparte, una consulta tras otra (nunca en paralelo)', async () => {
-      const me = buildUser({
-        manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
-      });
-      let inFlight = 0;
-      let maxInFlight = 0;
-      users.find.mockImplementation((async () => {
-        inFlight++;
-        maxInFlight = Math.max(maxInFlight, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        inFlight--;
-        return [
-          buildUser({
-            id: 9,
-            zones: [{ id: 10, name: 'Almacén' }] as never,
-            processes: [{ id: 20, name: 'Producción' }] as never,
-          }),
-        ];
-      }) as never);
-
-      const [supervisor] = await runAsUser(me, () => service.getSupervisors());
-
-      expect(users.find.mock.calls.map(([args]) => args.relations)).toEqual([
-        ['manufacturingPlants'],
-        ['zones'],
-        ['processes'],
-      ]);
-      expect(users.find.mock.calls[1][0].where).toMatchObject({ id: {} });
-      expect(maxInFlight).toBe(1);
-      expect(supervisor.zones.map(({ id }) => id)).toEqual([10]);
-      expect(supervisor.processes.map(({ id }) => id)).toEqual([20]);
-    });
-
-    it('ignora filas de relaciones de usuarios que no están en la lista', async () => {
-      const me = buildUser({
-        manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
-      });
-      users.find
-        .mockResolvedValueOnce([buildUser({ id: 9 })])
-        .mockResolvedValue([
-          buildUser({ id: 9, zones: [zone] as never }),
-          buildUser({ id: 99, zones: [zone] as never }),
-        ]);
-
-      const result = await runAsUser(me, () => service.getSupervisors());
-
-      expect(result.map(({ id }) => id)).toEqual([9]);
-      expect(result[0].zones).toEqual([zone]);
-    });
-
-    it('sin sesión responde 401', async () => {
-      await expect(
-        runAsUser(null, () => service.getSupervisors()),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
-    });
-  });
-
   describe('getZoneSupervisors', () => {
     const me = buildUser({
       manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
     });
 
-    it('trae solo los supervisores activos de la zona y planta, sin relaciones', async () => {
-      const rows = [{ id: 5, name: 'Ana', email: 'ana@x.test' }];
+    it('trae solo id y nombre de los supervisores activos de la zona y planta, sin relaciones', async () => {
+      const rows = [{ id: 5, name: 'Ana' }];
       users.find.mockResolvedValue(rows as never);
 
       await expect(
@@ -914,10 +859,10 @@ describe('UsersService', () => {
         isActive: true,
         role: ROLE_SUPERVISOR,
         manufacturingPlants: { id: 1 },
-        zones: { id: 10 },
+        zones: { id: 10, manufacturingPlant: { id: 1 } },
       });
       expectExcludes(args.where.email, ['eduardo-supervisor@hotmail.com']);
-      expect(args.select).toEqual({ id: true, name: true, email: true });
+      expect(args.select).toEqual({ id: true, name: true });
       expect(args.order).toEqual({ name: 'ASC' });
       expect(args).not.toHaveProperty('relations');
     });

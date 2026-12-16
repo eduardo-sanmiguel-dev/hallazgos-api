@@ -32,12 +32,13 @@ const ICS_MAX_FIELDS = 1020;
 // Archivo subido como `Express.Multer.File | undefined`: puede faltar y, con
 // la unión, los metadatos del decorador emiten Object directo (sin una
 // condición sobre el global Express, que no existe en ejecución).
+// Solo administradores: en la UI el módulo ICS es exclusivo de administradores.
+@UseGuards(AdminGuard)
 @Controller('ics')
 export class IcsController {
   constructor(private readonly icsService: IcsService) {}
 
   @Post()
-  @UseGuards(AdminGuard)
   @Idempotent()
   @UseInterceptors(
     TracedFileInterceptor(
@@ -70,7 +71,6 @@ export class IcsController {
   }
 
   @Delete(':id')
-  @UseGuards(AdminGuard)
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.icsService.remove(id);
   }

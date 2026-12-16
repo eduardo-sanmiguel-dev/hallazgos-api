@@ -1,12 +1,26 @@
 // pm2 carga este archivo con require(): en Node 22+ eso funciona con ESM y
 // devuelve los exports nombrados, por eso `apps` se exporta por nombre.
-import { fileURLToPath } from 'node:url';
+import { resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const cwd = fileURLToPath(new URL('.', import.meta.url));
+// Permite fijar una ruta lógica (p. ej. el symlink .../current) sin que ESM
+// resuelva al directorio físico del release, para que `pm2 reload` cargue
+// el release nuevo tras mover el symlink de forma atómica.
+const customCwd = process.env.API_PM2_CWD
+  ? resolve(process.env.API_PM2_CWD)
+  : null;
+const cwd = customCwd
+  ? customCwd.endsWith(sep)
+    ? customCwd
+    : `${customCwd}${sep}`
+  : fileURLToPath(new URL('.', import.meta.url));
+const logDir = process.env.API_LOG_DIR
+  ? resolve(process.env.API_LOG_DIR)
+  : './logs';
 // Trazas: se cargan antes que la app. Ruta absoluta: en modo cluster pm2
 // arranca los procesos desde "/" y "./dist/..." no se encuentra
 // (ERR_MODULE_NOT_FOUND); probado en el VPS con pm2 7.1 y Node 26.
-const instrumentation = `--import ${new URL('./dist/instrumentation.js', import.meta.url).href}`;
+const instrumentation = `--import ${pathToFileURL(resolve(cwd, 'dist', 'instrumentation.js')).href}`;
 
 export const apps = [
   {
@@ -30,8 +44,8 @@ export const apps = [
       PORT: 4000,
       TZ: 'America/Mexico_City', // Zona del proceso: las columnas "timestamp without time zone" se guardan en esta hora de pared
     },
-    out_file: './logs/out.log', // Log de salida estándar
-    error_file: './logs/error.log', // Log de errores
+    out_file: `${logDir}/out.log`, // Log de salida estándar
+    error_file: `${logDir}/error.log`, // Log de errores
     merge_logs: true, // Combina logs de instancias
     log_date_format: 'DD/MM/YYYY HH:mm', // Fecha en cada línea del log (con time: true pm2 lo ignora)
   },
@@ -48,8 +62,8 @@ export const apps = [
     kill_timeout: 120000,
     exp_backoff_restart_delay: 1000,
     env: { NODE_ENV: 'production', TZ: 'America/Mexico_City' },
-    out_file: './logs/mail-out.log',
-    error_file: './logs/mail-error.log',
+    out_file: `${logDir}/mail-out.log`,
+    error_file: `${logDir}/mail-error.log`,
     merge_logs: true,
     log_date_format: 'DD/MM/YYYY HH:mm',
   },

@@ -289,8 +289,6 @@ export class UsersService {
    * `relations` acepta anidadas, p. ej. 'zones.manufacturingPlant'.
    */
   private async loadAssignments(users: User[], relations: string[]) {
-    if (!users.length) return users;
-
     const byId = new Map(users.map((user) => [user.id, user]));
     const ids = [...byId.keys()];
 
@@ -547,43 +545,10 @@ export class UsersService {
     });
   }
 
-  async getSupervisors(): Promise<User[]> {
-    const { manufacturingPlants } = this.requestContext.user;
-
-    const manufacturingPlantsIds = manufacturingPlants.map(
-      (manufacturingPlant) => manufacturingPlant.id,
-    );
-
-    const supervisors = await this.loadAssignments(
-      await this.userRepository.find({
-        where: {
-          isActive: true,
-          role: ROLE_SUPERVISOR,
-          manufacturingPlants: {
-            id: In(manufacturingPlantsIds),
-          },
-          email: Not(In(['eduardo-supervisor@hotmail.com'])),
-        },
-        relations: ['manufacturingPlants'],
-        order: {
-          name: 'ASC',
-        },
-      }),
-      ['zones', 'processes'],
-    );
-
-    return supervisors.map((supervisor) =>
-      keepMatching(supervisor, {
-        plant: (plant) => manufacturingPlantsIds.includes(Number(plant.id)),
-      }),
-    );
-  }
-
   /**
-   * Supervisores de una zona de la planta, sin relaciones: el formulario de
-   * nuevo hallazgo los pide al elegir el lugar. Antes descargaba todos con
-   * sus zonas y procesos (~1.5 MB) para filtrarlos en el navegador.
-   * 404 si la planta no es del usuario en sesión.
+   * Supervisores activos de una zona de la planta, solo id y nombre (sin
+   * correo, tokenVersion ni relaciones): el formulario de nuevo hallazgo los
+   * pide al elegir el lugar. 404 si la planta no es del usuario en sesión.
    */
   getZoneSupervisors(manufacturingPlantId: number, zoneId: number) {
     const plantId =
@@ -594,10 +559,13 @@ export class UsersService {
         isActive: true,
         role: ROLE_SUPERVISOR,
         manufacturingPlants: { id: plantId },
-        zones: { id: Number(zoneId) },
+        zones: {
+          id: Number(zoneId),
+          manufacturingPlant: { id: plantId },
+        },
         email: Not(In(['eduardo-supervisor@hotmail.com'])),
       },
-      select: { id: true, name: true, email: true },
+      select: { id: true, name: true },
       order: { name: 'ASC' },
     });
   }

@@ -511,11 +511,19 @@ describe('Regresión de flujos de prioridad media', () => {
       .expect(400);
   });
   it('ICS y equipos de emergencia no exponen ni modifican registros de otras plantas', async () => {
+    const icsImage = randomUUID() + '-ics.png';
+    const folder = join(process.cwd(), 'public/static/images/evidences');
+    mkdirSync(folder, { recursive: true });
+    const icsImageFull = join(folder, icsImage);
+    writeFileSync(icsImageFull, Buffer.from('89504e470d0a1a0a', 'hex'));
+    images.push(icsImageFull);
+
     const ics = await e2e.dataSource.getRepository(Ics).save({
       totalPeople: 1,
       totalCorrectPeople: 1,
       totalIncorrectPeople: 0,
       icsPercentage: 100,
+      imgEvidence: icsImage,
       manufacturingPlant: e2e.base.plants.manizales,
       createdBy: e2e.base.users.generalColombia,
     });
@@ -529,13 +537,43 @@ describe('Regresión de flujos de prioridad media', () => {
         capacity: 6,
       })
       .expect(201);
-    for (const [resource, id, body] of [
-      ['ics', ics.id, { description: 'No editar' }],
-      ['emergency-teams', team.body.id, { location: 'No editar' }],
+    // ICS es exclusivo de administradores (lecturas, escrituras y fotos).
+    for (const token of [e2e.tokens.generalColombia, e2e.tokens.supervisor]) {
+      await e2e.call('get', '/ics', token).expect(403);
+      await e2e.call('get', '/ics/catalogs', token).expect(403);
+      await e2e.call('get', '/ics/' + ics.id, token).expect(403);
+    }
+    const icsPhotoUrl = '/static/images/evidences/' + icsImage;
+    await request(e2e.server)
+      .get(icsPhotoUrl)
+      .set('Authorization', 'Bearer ' + e2e.tokens.generalColombia)
+      .expect(404);
+    await request(e2e.server)
+      .get(icsPhotoUrl)
+      .set('Authorization', 'Bearer ' + adminTepotzotlan)
+      .expect(404);
+    await request(e2e.server)
+      .get(icsPhotoUrl)
+      .set('Authorization', 'Bearer ' + adminColombia)
+      .expect(200);
+
+    for (const [resource, id, body, otherReader, ownReader] of [
+      [
+        'ics',
+        ics.id,
+        { description: 'No editar' },
+        adminTepotzotlan,
+        adminColombia,
+      ],
+      [
+        'emergency-teams',
+        team.body.id,
+        { location: 'No editar' },
+        e2e.tokens.general,
+        e2e.tokens.generalColombia,
+      ],
     ] as const) {
-      await e2e
-        .call('get', '/' + resource + '/' + id, e2e.tokens.general)
-        .expect(404);
+      await e2e.call('get', '/' + resource + '/' + id, otherReader).expect(404);
       await e2e
         .call('patch', '/' + resource + '/' + id, adminTepotzotlan)
         .send(body)
@@ -544,16 +582,10 @@ describe('Regresión de flujos de prioridad media', () => {
         .call('delete', '/' + resource + '/' + id, adminTepotzotlan)
         .expect(404);
       const list = await e2e
-        .call(
-          'get',
-          '/' + resource + '?manufacturingPlantId=2',
-          e2e.tokens.general,
-        )
+        .call('get', '/' + resource + '?manufacturingPlantId=2', otherReader)
         .expect(200);
       expect(list.body.data ?? list.body).toEqual([]);
-      await e2e
-        .call('get', '/' + resource + '/' + id, e2e.tokens.generalColombia)
-        .expect(200);
+      await e2e.call('get', '/' + resource + '/' + id, ownReader).expect(200);
     }
     await e2e
       .call('post', '/emergency-teams', adminTepotzotlan)

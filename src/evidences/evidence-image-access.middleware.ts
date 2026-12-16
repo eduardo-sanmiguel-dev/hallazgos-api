@@ -2,6 +2,7 @@ import { Injectable, Logger, type NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { DataSource, In } from 'typeorm';
 import { isCurrentSession, JwtService } from '../auth/jwt.service.js';
+import { ROLE_ADMINISTRADOR } from '../shared/constants/index.js';
 import { UsersService } from '../users/users.service.js';
 import { Ics } from '../ics/entities/ics.entity.js';
 import { Evidence } from './entities/evidence.entity.js';
@@ -79,7 +80,8 @@ export class EvidenceImageAccessMiddleware implements NestMiddleware {
           { imgSolution: filename, manufacturingPlant },
         ],
       });
-      if (!found)
+      // Las fotos de ICS son solo para administradores (igual que IcsController).
+      if (!found && user.role === ROLE_ADMINISTRADOR)
         found = await this.dataSource
           .getRepository(Ics)
           .exists({ where: { imgEvidence: filename, manufacturingPlant } });

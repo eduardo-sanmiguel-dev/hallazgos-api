@@ -161,16 +161,6 @@ describe('E2E: relaciones de usuarios', () => {
       .expect(404);
   });
 
-  it('los supervisores traen solo las plantas del usuario en sesión', async () => {
-    const res = await e2e
-      .call('get', '/users/supervisors', e2e.tokens.general)
-      .expect(200);
-
-    const supervisor = byEmail(res.body, 'supervisor@hallazgos.test');
-    expect(names(supervisor.manufacturingPlants)).toEqual(['Tepotzotlán']);
-    expect(names(supervisor.zones)).toHaveLength(2);
-  });
-
   describe('view=options (selectores)', () => {
     const emails = (body: UserBody[]) => body.map((u) => u.email);
 
@@ -243,7 +233,7 @@ describe('E2E: relaciones de usuarios', () => {
   });
 
   describe('supervisores de una zona (formulario de nuevo hallazgo)', () => {
-    it('trae solo los supervisores de la zona y planta, con id, nombre y correo', async () => {
+    it('trae solo id y nombre de los supervisores de la zona y planta (sin correo ni tokenVersion)', async () => {
       const { plants, zone } = e2e.base;
       const res = await e2e
         .call(
@@ -257,9 +247,21 @@ describe('E2E: relaciones de usuarios', () => {
         {
           id: e2e.base.users.supervisor.id,
           name: 'Supervisor Pruebas',
-          email: 'supervisor@hallazgos.test',
         },
       ]);
+      expect(res.body[0]).not.toHaveProperty('email');
+      expect(res.body[0]).not.toHaveProperty('tokenVersion');
+    });
+
+    it('una zona de otra planta con la planta propia responde vacío', async () => {
+      const { plants, zoneColombia } = e2e.base;
+      await e2e
+        .call(
+          'get',
+          `/users/supervisors?manufacturingPlantId=${plants.tepotzotlan.id}&zoneId=${zoneColombia.id}`,
+          e2e.tokens.general,
+        )
+        .expect(200, []);
     });
 
     it('una zona sin supervisores responde vacío', async () => {
@@ -291,13 +293,10 @@ describe('E2E: relaciones de usuarios', () => {
         .expect(404);
     });
 
-    it('sin filtros responde la lista completa, como antes', async () => {
-      const res = await e2e
+    it('sin filtros responde 400', async () => {
+      await e2e
         .call('get', '/users/supervisors', e2e.tokens.general)
-        .expect(200);
-
-      const supervisor = byEmail(res.body, 'supervisor@hallazgos.test');
-      expect(supervisor.zones).toBeDefined();
+        .expect(400);
     });
   });
 

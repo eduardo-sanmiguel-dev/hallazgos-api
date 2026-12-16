@@ -8,6 +8,11 @@ import {
 } from './evidence-image-access.middleware.js';
 import { Evidence } from './entities/evidence.entity.js';
 import { ImageVariantCache } from './evidence-image-variants.js';
+import {
+  ROLE_ADMINISTRADOR,
+  ROLE_GENERAL,
+  ROLE_SUPERVISOR,
+} from '../shared/constants/index.js';
 describe('EvidenceImageAccessMiddleware', () => {
   let middleware: EvidenceImageAccessMiddleware;
   let temp: string;
@@ -119,7 +124,11 @@ describe('EvidenceImageAccessMiddleware', () => {
     expect(res.status).toHaveBeenCalledWith(404);
     expect(next).not.toHaveBeenCalled();
   });
-  it('permite imágenes de ICS de las plantas autorizadas', async () => {
+  it('permite imágenes de ICS de las plantas autorizadas solo a administradores', async () => {
+    users.findSessionUser.mockResolvedValue({
+      role: ROLE_ADMINISTRADOR,
+      manufacturingPlants: [{ id: 1 }],
+    });
     repository.exists.mockResolvedValue(false);
     ics.exists.mockResolvedValue(true);
     await middleware.use(req, res, next);
@@ -128,6 +137,21 @@ describe('EvidenceImageAccessMiddleware', () => {
       ics.exists.mock.calls[0][0].where.manufacturingPlant.id.value,
     ).toEqual([1]);
   });
+  it.each([ROLE_GENERAL, ROLE_SUPERVISOR])(
+    'rechaza imágenes de ICS para %s sin consultar ICS',
+    async (role) => {
+      users.findSessionUser.mockResolvedValue({
+        role,
+        manufacturingPlants: [{ id: 1 }],
+      });
+      repository.exists.mockResolvedValue(false);
+      ics.exists.mockResolvedValue(true);
+      await middleware.use(req, res, next);
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(res.sendFile).not.toHaveBeenCalled();
+      expect(ics.exists).not.toHaveBeenCalled();
+    },
+  );
   it.each(['jwt', 'user', 'revocada'])(
     'rechaza una sesión inválida: %s',
     async (where) => {

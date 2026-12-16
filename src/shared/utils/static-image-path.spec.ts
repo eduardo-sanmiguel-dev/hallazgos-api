@@ -24,6 +24,18 @@ describe('staticImagePath', () => {
     expect(staticImagePath(`evidences/${name}`)).toBe(file);
   });
 
+  it('resuelve una imagen estática en public/static/images', () => {
+    expect(staticImagePath('image-not-found.png')).toBe(
+      path.join(
+        process.cwd(),
+        'public',
+        'static',
+        'images',
+        'image-not-found.png',
+      ),
+    );
+  });
+
   it('una ruta con "/" al inicio se rechaza (así el PDF salía sin fotos)', () => {
     expect(staticImagePath(`/evidences/${name}`)).toBeNull();
   });
@@ -31,6 +43,7 @@ describe('staticImagePath', () => {
   it('sin nombre, un archivo que no existe o fuera de la carpeta: null', () => {
     expect(staticImagePath('')).toBeNull();
     expect(staticImagePath('evidences/no-existe.png')).toBeNull();
+    expect(staticImagePath('evidences/../image-not-found.png')).toBeNull();
     expect(staticImagePath('../../package.json')).toBeNull();
   });
 });

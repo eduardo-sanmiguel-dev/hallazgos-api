@@ -35,6 +35,20 @@ const STARTUP_CONTEXTS = new Set([
   'RoutesResolver',
 ]);
 
+// Heartbeat periódico del worker de correos (cada 30 s): debe seguir llegando
+// a OpenObserve (alerta `correo_outbox_worker_detenido` y panel "Último estado"),
+// pero escribirlo también a stdout inflaba `mail-out.log` (~90 MB).
+const isObserveOnly = (
+  message: unknown,
+  context?: string,
+  logLevel?: LogLevel,
+) =>
+  logLevel === 'log' &&
+  context === 'MailWorker' &&
+  typeof message === 'object' &&
+  message !== null &&
+  (message as { event?: unknown }).event === 'mail_heartbeat';
+
 /**
  * Logger de Nest que, además de escribir en consola (pm2), envía cada
  * registro en lotes a OpenObserve por su API de ingesta `_json`. Si
@@ -113,14 +127,19 @@ export class OpenObserveLogger extends ConsoleLogger {
     errorStack?: unknown,
     params?: Record<string, any>,
   ) {
-    super.printMessages(
-      messages,
-      context,
-      logLevel,
-      writeStreamType,
-      errorStack,
-      params,
+    const printable = messages.filter(
+      (message) => !isObserveOnly(message, context, logLevel),
     );
+    if (printable.length) {
+      super.printMessages(
+        printable,
+        context,
+        logLevel,
+        writeStreamType,
+        errorStack,
+        params,
+      );
+    }
 
     if (logLevel === 'log' && context && STARTUP_CONTEXTS.has(context)) return;
 

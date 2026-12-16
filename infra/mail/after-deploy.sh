@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Installed at ~/comportarte-messaging/after-deploy.sh; invoked by the existing deploy.
+# Installed at ~/comportarte-messaging/after-deploy.sh; invoked by the deploy.
 set -Eeuo pipefail
-cd "$HOME/hallazgos-api"
+API_DIR="${API_RELEASE_DIR:-$HOME/hallazgos-api}"
+cd "$API_DIR"
 if [ ! -f dist/mail-worker.js ]; then exit 0; fi
 export NODE_ENV=production
 if [ "$(docker inspect comportarte-mail-redis --format '{{.State.Health.Status}}')" != 'healthy' ]; then
@@ -9,7 +10,28 @@ if [ "$(docker inspect comportarte-mail-redis --format '{{.State.Health.Status}}
   exit 1
 fi
 started_at=$(date +%s)
-pm2 startOrReload ecosystem.config.js --only mail-worker --update-env
+expected_cwd="${API_PM2_CWD:-$API_DIR}"
+same_cwd=$(pm2 jlist | node -e '
+  const expected = process.argv[1].replace(/\/+$/, "");
+  let raw = "";
+  process.stdin.on("data", (d) => (raw += d)).on("end", () => {
+    try {
+      const entries = JSON.parse(raw).filter((p) => p.name === "mail-worker");
+      const ok =
+        entries.length === 1 &&
+        entries[0].pm2_env?.pm_cwd?.replace(/\/+$/, "") === expected;
+      console.log(ok ? "1" : "0");
+    } catch {
+      console.log("0");
+    }
+  });
+' "$expected_cwd")
+if [ "$same_cwd" = "1" ]; then
+  pm2 startOrReload ecosystem.config.js --only mail-worker --update-env
+else
+  if pm2 describe mail-worker >/dev/null 2>&1; then pm2 delete mail-worker; fi
+  pm2 start ecosystem.config.js --only mail-worker --update-env
+fi
 ready=false
 for attempt in $(seq 1 20); do
   if node dist/mail-admin.js health "$started_at" >/dev/null 2>&1; then ready=true; break; fi
