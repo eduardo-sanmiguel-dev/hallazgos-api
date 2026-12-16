@@ -13,7 +13,7 @@ import { Genre } from '../../src/genres/entities/genre.entity.js';
 import { Epp, EppEquipment } from '../../src/epps/entities/index.js';
 import { Evidence } from '../../src/evidences/entities/evidence.entity.js';
 import { MainType } from '../../src/main-types/entities/main-type.entity.js';
-import { createE2eApp, type E2eApp } from './e2e-app.js';
+import { createE2eApp, tokenFromCookie, type E2eApp } from './e2e-app.js';
 import { saveEvidence, STATUSES } from './fixtures.js';
 
 const SIGNATURE =
@@ -91,9 +91,9 @@ describe('Flujos críticos con PostgreSQL', () => {
     },
   );
 
-  it('las consultas de usuarios solo muestran plantas compartidas', async () => {
+  it('las consultas de usuarios solo muestran plantas compartidas (GET /:id exige AdminGuard)', async () => {
     const other = e2e.base.users.generalColombia;
-    await e2e.call('get', '/users/' + other.id, e2e.tokens.general).expect(404);
+    await e2e.call('get', '/users/' + other.id, e2e.tokens.general).expect(403);
     const response = await e2e
       .call('get', '/users?manufacturingPlantId=2', e2e.tokens.general)
       .expect(200);
@@ -112,7 +112,7 @@ describe('Flujos críticos con PostgreSQL', () => {
     const admin = await e2e.dataSource.getRepository(User).save({
       name: 'Admin limitado',
       email: 'scoped-admin@hallazgos.test',
-      password: 'Clave-1',
+      password: 'Clave-Segura-1',
       role: 'Administrador',
       manufacturingPlants: [e2e.base.plants.tepotzotlan],
     });
@@ -129,7 +129,7 @@ describe('Flujos críticos con PostgreSQL', () => {
       .send({
         name: 'Ajeno',
         email: 'plant-denied@hallazgos.test',
-        password: 'Clave-1',
+        password: 'Clave-Segura-1',
         rule: 'General',
         manufacturingPlantNames: ['Manizales'],
       })
@@ -242,7 +242,7 @@ describe('Flujos críticos con PostgreSQL', () => {
     // Restablecer la contraseña cierra las demás sesiones: la que abrió el
     // arranque ya no sirve y la nueva sí. Las pruebas siguientes usan la nueva.
     await e2e.call('get', '/users/supervisors', e2e.tokens.general).expect(401);
-    const newSession = results[winner].body.token as string;
+    const newSession = tokenFromCookie(results[winner]);
     await e2e.call('get', '/users/supervisors', newSession).expect(200);
     e2e.tokens.general = newSession;
   });
@@ -320,7 +320,7 @@ describe('Flujos críticos con PostgreSQL', () => {
       .call(
         'get',
         `/epps/validate-delivery-frequency?equipmentId=${equipment.id}&employeeId=${employee.id}`,
-        e2e.tokens.general,
+        eppUser,
       )
       .expect(200);
     expect(response.body.canDeliver).toBe(true);
@@ -465,18 +465,12 @@ describe('Flujos críticos con PostgreSQL', () => {
     const history = await e2e.dataSource
       .getRepository(EppEquipment)
       .findOne({ where: { equipment: { id: other.id } }, relations: ['epp'] });
-    await e2e
-      .call('get', '/epps/' + history.epp.id, e2e.tokens.general)
-      .expect(404);
+    await e2e.call('get', '/epps/' + history.epp.id, eppUser).expect(404);
     await e2e
       .call('delete', '/epps/history/' + history.id, eppUser)
       .expect(404);
     const response = await e2e
-      .call(
-        'get',
-        '/epps?manufacturingPlantId=1&page=1&limit=100',
-        e2e.tokens.general,
-      )
+      .call('get', '/epps?manufacturingPlantId=1&page=1&limit=100', eppUser)
       .expect(200);
     const ids = response.body.data.flatMap((row) =>
       row.epps.flatMap((epp) =>

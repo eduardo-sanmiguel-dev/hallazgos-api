@@ -5,9 +5,8 @@ import {
   Get,
   Post,
   Body,
-  Patch,
   Param,
-  Delete,
+  ParseIntPipe,
   Query,
   Res,
   Logger,
@@ -17,19 +16,18 @@ import {
 import XlsxPopulate from 'xlsx-populate';
 import type { Response } from 'express';
 
+import { traced } from '../shared/tracing/traced.js';
+
 import {
   calculateAge,
   createTempDir,
   removeTempDir,
 } from '../shared/utils/index.js';
-import {
-  CreateCiaelDto,
-  FiltersCiaelDto,
-  UpdateCiaelDto,
-} from './dto/index.js';
+import { CreateCiaelDto, FiltersCiaelDto } from './dto/index.js';
 import { CiaelsService } from './ciaels.service.js';
 import { withDefaultPage } from '../shared/dto/pagination.decorators.js';
 import { AdminGuard } from '../shared/guards/admin.guard.js';
+import { Idempotent } from '../idempotency/idempotency.interceptor.js';
 
 // Solo administradores: es lo que muestra la UI y los registros llevan datos
 // de salud (diagnóstico CIE, fecha de nacimiento).
@@ -51,13 +49,9 @@ export class CiaelsController {
   constructor(private readonly ciaelsService: CiaelsService) {}
 
   @Post()
+  @Idempotent()
   create(@Body() createCiaelDto: CreateCiaelDto) {
     return this.ciaelsService.create(createCiaelDto);
-  }
-
-  @Post('seed')
-  seed() {
-    return this.ciaelsService.seed();
   }
 
   @Get('download/excel')
@@ -69,8 +63,9 @@ export class CiaelsController {
     const tempDir = await createTempDir('ciael');
     const filePathNewFile = join(tempDir, this.newFileName);
 
-    XlsxPopulate.fromFileAsync(this.filePath)
-      .then((workbook) => {
+    try {
+      await traced('excel.build', { 'excel.rows': data.length }, async () => {
+        const workbook = await XlsxPopulate.fromFileAsync(this.filePath);
         const sheet = workbook.sheet('Registro');
 
         for (const [idx, ciael] of data.entries()) {
@@ -130,27 +125,32 @@ export class CiaelsController {
           sheet.cell(`AG${currentIdx}`).value(ciael.manager?.name || '');
         }
 
-        return workbook.toFileAsync(filePathNewFile);
-      })
-      .then(async () => {
-        // sendFile en lugar de download: desde Express 5.3, download omite las
-        // comillas del filename y el header debe quedar igual para el front.
-        res.setHeader(
-          'Content-Disposition',
-          `attachment; filename="${this.newFileName}"`,
-        );
+        await workbook.toFileAsync(filePathNewFile);
+      });
+
+      // sendFile en lugar de download: desde Express 5.3, download omite las
+      // comillas del filename y el header debe quedar igual para el front.
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${this.newFileName}"`,
+      );
+      await new Promise<void>((resolve) => {
         res.sendFile(filePathNewFile, (err) => {
           void removeTempDir(tempDir);
-          if (err) {
+          if (err && !res.headersSent) {
             res.status(500).send('Error al descargar el archivo');
           }
+          resolve();
         });
-      })
-      .catch((err) => {
-        void removeTempDir(tempDir);
-        this.logger.error('Error al procesar el archivo', err?.stack ?? err);
-        res.status(500).send('Error al procesar el archivo');
       });
+    } catch (err) {
+      void removeTempDir(tempDir);
+      this.logger.error(
+        'Error al procesar el archivo',
+        (err as Error)?.stack ?? err,
+      );
+      res.status(500).send('Error al procesar el archivo');
+    }
   }
 
   @Get()
@@ -162,17 +162,7 @@ export class CiaelsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.ciaelsService.findOne(+id);
-  }
-
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() updateCiaelDto: UpdateCiaelDto) {
-    return this.ciaelsService.update(+id, updateCiaelDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.ciaelsService.remove(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.ciaelsService.findOne(id);
   }
 }

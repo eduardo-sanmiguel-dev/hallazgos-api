@@ -34,6 +34,10 @@ export class IdempotencyKey {
   @Column({ type: 'varchar', length: 160 })
   route: string;
 
+  /** SHA-256 del payload JSON (null en multipart o filas previas a la migración). */
+  @Column({ name: 'payload_hash', type: 'varchar', length: 64, nullable: true })
+  payloadHash: string | null;
+
   @Column({ type: 'varchar', length: 12, default: 'processing' })
   status: IdempotencyStatus;
 

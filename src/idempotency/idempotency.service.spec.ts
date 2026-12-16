@@ -21,6 +21,15 @@ describe('IdempotencyService', () => {
     });
     service = testing.service;
     keys = testing.repository(IdempotencyKey);
+    Object.assign(keys, {
+      manager: {
+        transaction: jest.fn(
+          async (
+            work: (manager: { query: typeof keys.query }) => Promise<void>,
+          ) => work({ query: keys.query }),
+        ),
+      },
+    });
   });
 
   /** Respuestas de la base: primero el INSERT, luego el SELECT. */
@@ -29,12 +38,14 @@ describe('IdempotencyService', () => {
   };
   const stored = (row: object) => ({
     route: 'POST /evidences',
+    payload_hash: null,
     status: 'processing',
     response: null,
     stale: false,
     ...row,
   });
-  const claim = () => service.claim(7, 'clave', 'POST /evidences');
+  const claim = (payloadHash?: string | null) =>
+    service.claim(7, 'clave', 'POST /evidences', payloadHash);
 
   describe('claim', () => {
     it('una clave nueva queda registrada', async () => {
@@ -43,7 +54,7 @@ describe('IdempotencyService', () => {
       await expect(claim()).resolves.toEqual({ kind: 'new' });
       expect(keys.query).toHaveBeenCalledWith(
         expect.stringContaining('ON CONFLICT DO NOTHING'),
-        [7, 'clave', 'POST /evidences'],
+        [7, 'clave', 'POST /evidences', null],
       );
     });
 
@@ -51,6 +62,35 @@ describe('IdempotencyService', () => {
       database([], [stored({ route: 'POST /epps' })]);
 
       await expect(claim()).resolves.toEqual({ kind: 'mismatch' });
+    });
+
+    it('la misma clave y ruta con payload distinto responde mismatch; igual o sin hash previo se acepta', async () => {
+      database([], [stored({ payload_hash: 'hash-a' })]);
+      await expect(claim('hash-b')).resolves.toEqual({ kind: 'mismatch' });
+
+      database(
+        [],
+        [
+          stored({
+            payload_hash: 'hash-a',
+            status: 'done',
+            response: { id: 1 },
+          }),
+        ],
+      );
+      await expect(claim('hash-a')).resolves.toEqual({
+        kind: 'done',
+        response: { id: 1 },
+      });
+
+      database(
+        [],
+        [stored({ payload_hash: null, status: 'done', response: { id: 2 } })],
+      );
+      await expect(claim('hash-a')).resolves.toEqual({
+        kind: 'done',
+        response: { id: 2 },
+      });
     });
 
     it('un envío terminado devuelve su respuesta guardada', async () => {
@@ -129,12 +169,30 @@ describe('IdempotencyService', () => {
   });
 
   describe('purgeExpired', () => {
-    it('borra las claves de más de 7 días', async () => {
+    it('adquiere el advisory lock y borra las claves de más de 7 días', async () => {
+      keys.query
+        .mockResolvedValueOnce([{ locked: true }])
+        .mockResolvedValueOnce([]);
+
       await service.purgeExpired();
 
-      expect(keys.query).toHaveBeenCalledWith(
+      expect(keys.query).toHaveBeenNthCalledWith(
+        1,
+        'SELECT pg_try_advisory_xact_lock($1) AS locked',
+        [734_001],
+      );
+      expect(keys.query).toHaveBeenNthCalledWith(
+        2,
         expect.stringContaining(`interval '7 days'`),
       );
+    });
+
+    it('si otra instancia ya tiene el lock no ejecuta el DELETE', async () => {
+      keys.query.mockResolvedValueOnce([{ locked: false }]);
+
+      await service.purgeExpired();
+
+      expect(keys.query).toHaveBeenCalledTimes(1);
     });
 
     it.each([

@@ -525,22 +525,22 @@ export class DashboardController {
   @Get('main-types-global-trend-details')
   findMainTypesGlobalTrendDetails(
     @Query('manufacturingPlantId', UserPlantPipe) manufacturingPlantId: number,
-    @Query('mainTypeId') mainTypeId: string,
+    @Query('mainTypeId', ParseIntPipe) mainTypeId: number,
   ) {
     return this.dashboardService.findMainTypesGlobalTrendDetails(
       manufacturingPlantId,
-      +mainTypeId,
+      mainTypeId,
     );
   }
 
   @Get('percentage-compliance-by-zone')
   findPercentageComplianceByZone(
     @Query('manufacturingPlantId', UserPlantPipe) manufacturingPlantId: number,
-    @Query('mainTypeId') mainTypeId: string,
+    @Query('mainTypeId', ParseIntPipe) mainTypeId: number,
   ) {
     return this.dashboardService.findPercentageComplianceByZone(
       manufacturingPlantId,
-      +mainTypeId,
+      mainTypeId,
     );
   }
 

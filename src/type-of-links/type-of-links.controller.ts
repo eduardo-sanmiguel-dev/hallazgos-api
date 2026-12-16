@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
 } from '@nestjs/common';
 
@@ -29,22 +30,22 @@ export class TypeOfLinksController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.typeOfLinksService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.typeOfLinksService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateTypeOfLinkDto: UpdateTypeOfLinkDto,
   ) {
-    return this.typeOfLinksService.update(+id, updateTypeOfLinkDto);
+    return this.typeOfLinksService.update(id, updateTypeOfLinkDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.typeOfLinksService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.typeOfLinksService.remove(id);
   }
 }

@@ -46,12 +46,14 @@ const WARN_INTERVAL_MS = 60_000;
 /** Cliente mínimo que usa el caché (ioredis o uno de prueba). */
 export interface CacheClient {
   get(key: string): Promise<string | null>;
+  mget(...keys: string[]): Promise<(string | null)[]>;
   set(
     key: string,
     value: string,
     mode: 'EX',
     seconds: number,
   ): Promise<unknown>;
+  del(...keys: string[]): Promise<number>;
   incr(key: string): Promise<number>;
   expire(key: string, seconds: number): Promise<unknown>;
   quit(): Promise<unknown>;
@@ -142,6 +144,56 @@ export class CacheService implements OnModuleDestroy {
         .catch((error) => this.warn('guardar', error));
     }
     return value;
+  }
+
+  /**
+   * Lectura directa por llave con generación en un solo roundtrip (`MGET`):
+   * permite invalidar una sola entidad (`DEL cache:<espacio>:<directKey>`) sin
+   * expulsar a todos los demás, y al mismo tiempo respeta la invalidación
+   * global del espacio (`INCR cache:gen:<espacio>`).
+   */
+  async rememberDirect<T>(
+    namespace: CacheNamespace,
+    directKey: string,
+    load: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.client) return load();
+
+    const dataKey = `cache:${namespace}:${directKey}`;
+    let generation = '0';
+    try {
+      const [genRaw, cached] = await this.client.mget(
+        `cache:gen:${namespace}`,
+        dataKey,
+      );
+      generation = genRaw ?? '0';
+      if (cached !== null) {
+        const envelope = JSON.parse(cached) as { gen: string; value: T };
+        if (envelope.gen === generation) return envelope.value;
+      }
+    } catch (error) {
+      this.warn('leer', error);
+      return load();
+    }
+
+    const value = await load();
+    const json = JSON.stringify({ gen: generation, value });
+    if (value !== undefined && json.length <= MAX_VALUE_BYTES) {
+      this.client
+        .set(dataKey, json, 'EX', TTL[namespace])
+        .catch((error) => this.warn('guardar', error));
+    }
+    return value;
+  }
+
+  /** Elimina llaves directas específicas (p. ej. `cache:sessions:user:<id>`). */
+  async invalidateKeys(keys: Iterable<string>) {
+    if (!this.client) return;
+    const unique = [...new Set(keys)];
+    if (!unique.length) return;
+    await this.client
+      .del(...unique)
+      .catch((error) => this.warn('invalidar', error));
   }
 
   /**

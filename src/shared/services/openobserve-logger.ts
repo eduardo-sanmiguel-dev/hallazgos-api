@@ -143,6 +143,7 @@ export class OpenObserveLogger extends ConsoleLogger {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(batch),
+        signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       this.failing = false;

@@ -11,7 +11,7 @@ import { type FindOptionsWhere, ILike, Repository, In } from 'typeorm';
 import { scopePlantIds } from '../shared/utils/plant-scope.js';
 import { Employee } from '../employees/entities/employee.entity.js';
 import { RulesOfLife } from '../rules-of-life/entities/index.js';
-import { CreateIcsDto, FiltersIcsDto, UpdateIcsDto } from './dto/index.js';
+import { CreateIcsDto, FiltersIcsDto } from './dto/index.js';
 import { Ics } from './entities/ics.entity.js';
 import { buildFindOrder } from '../shared/utils/sort.js';
 import { ICS_DEFAULT_SORT, ICS_SORT_COLUMNS } from './dto/filters-ics.dto.js';
@@ -231,11 +231,6 @@ export class IcsService {
     }
 
     return ics;
-  }
-
-  async update(id: number, updateIcDto: UpdateIcsDto) {
-    await this.findOne(id);
-    return { id, updateIcDto };
   }
 
   async remove(id: number) {

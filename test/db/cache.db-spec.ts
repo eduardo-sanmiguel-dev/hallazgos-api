@@ -135,9 +135,9 @@ describe('E2E: caché Redis de catálogos y dashboard', () => {
     ).toBe(0);
   });
 
-  it('cambiar las plantas de un usuario invalida su sesión (tabla intermedia)', async () => {
+  it('cambiar las plantas de un usuario invalida su sesión sin expulsar a otros usuarios', async () => {
     await sessionQueries(e2e.tokens.supervisor);
-    const before = generation('sessions');
+    await sessionQueries(e2e.tokens.general);
 
     await e2e.dataSource
       .createQueryBuilder()
@@ -145,10 +145,12 @@ describe('E2E: caché Redis de catálogos y dashboard', () => {
       .of(e2e.base.users.supervisor.id)
       .add(e2e.base.plants.manizales.id);
 
-    expect(generation('sessions')).toBe(before + 1);
     expect(
       countMatching(await sessionQueries(e2e.tokens.supervisor), SESSION_SQL),
     ).toBeGreaterThan(0);
+    expect(
+      countMatching(await sessionQueries(e2e.tokens.general), SESSION_SQL),
+    ).toBe(0);
   });
 
   // Al final: deja sin validez el token de este usuario en el archivo.

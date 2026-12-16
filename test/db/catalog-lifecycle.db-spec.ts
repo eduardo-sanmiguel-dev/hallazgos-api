@@ -206,7 +206,7 @@ describe('Tablas administrativas y reactivación con PostgreSQL real', () => {
     await app
       .call('patch', `/zones/${own.id}`, token)
       .send({ areaId: area.id })
-      .expect(400, /no pertenece a la planta/);
+      .expect(404);
 
     // Nada cambió en Manizales.
     expect(

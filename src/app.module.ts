@@ -65,6 +65,7 @@ import { GembaWalkCalendarModule } from './gemba-walk-calendar/gemba-walk-calend
 import { GembaWalkEvaluationsModule } from './gemba-walk-evaluations/gemba-walk-evaluations.module.js';
 import { GembaWalksModule } from './gemba-walks/gemba-walks.module.js';
 import { HealthModule } from './health/health.module.js';
+import { ENV_PRODUCTION } from './shared/constants/index.js';
 import { CacheModule } from './shared/cache/cache.module.js';
 import { DeploymentUpdatesService } from './deployments/deployment-updates.service.js';
 import { IdempotencyModule } from './idempotency/idempotency.module.js';
@@ -91,7 +92,10 @@ import { EvidenceImageAccessMiddleware } from './evidences/evidence-image-access
         database: configService.get<string>('db.name'),
         autoLoadEntities: true,
         synchronize: false,
-        migrationsRun: true,
+        // En producción las migraciones corren antes del reload (hallazgos-api.sh),
+        // evitando carreras entre instancias PM2 al arrancar en frío.
+        migrationsRun:
+          configService.get<string>('environment') !== ENV_PRODUCTION,
         migrations: [join(import.meta.dirname, 'migrations', '*{.ts,.js}')],
         // Pool: conexiones que sobreviven entre ráfagas de peticiones.
         extra: dbPoolOptions(),

@@ -332,6 +332,18 @@ export class ExtinguisherInspectionsService {
         const evaluationRepository = manager.getRepository(
           ExtinguisherInspectionEvaluation,
         );
+        // Bloqueo de fila: dos ediciones simultáneas no pueden intercalar la
+        // desactivación e inserción de evaluaciones (evita evaluaciones activas
+        // duplicadas).
+        const locked = await inspectionRepository.findOne({
+          where: { id, isActive: true },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!locked) {
+          throw new NotFoundException(
+            `Inspección de extintores #${id} no encontrada`,
+          );
+        }
         const updatedExtinguisherInspection = inspectionRepository.merge(
           extinguisherInspection,
           restUpdateExtinguisherInspectionDto,
@@ -403,7 +415,10 @@ export class ExtinguisherInspectionsService {
         extinguisherInspection.updatedBy = { id: updatedBy } as User;
         extinguisherInspection.updatedAt = new Date();
 
-        await inspectionRepository.save(extinguisherInspection);
+        // Sin `evaluations`: con ellas TypeORM desliga el historial inactivo
+        // (extinguisherInspectionId = NULL) y dispara N+1 UPDATE.
+        const { evaluations: _loaded, ...inspection } = extinguisherInspection;
+        await inspectionRepository.save(inspection);
 
         await evaluationRepository
           .createQueryBuilder()

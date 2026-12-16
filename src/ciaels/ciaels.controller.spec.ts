@@ -80,9 +80,6 @@ describe('CiaelsController (HTTP)', () => {
     ['get', '/ciaels/1'],
     ['get', '/ciaels/download/excel'],
     ['post', '/ciaels'],
-    ['post', '/ciaels/seed'],
-    ['patch', '/ciaels/1'],
-    ['delete', '/ciaels/1'],
   ] as const)(
     'solo administradores: %s %s responde 403 a General y Supervisor',
     async (verb, route) => {
@@ -280,12 +277,20 @@ describe('CiaelsController (HTTP)', () => {
 
       sendFile.mockRestore();
     });
-  });
 
-  it('POST /ciaels/seed delega al servicio', async () => {
-    service.seed.mockResolvedValue({ message: 'ok' });
+    it('si el envío falla cuando ya salieron las cabeceras no reenvía 500', async () => {
+      service.findAll.mockResolvedValue([buildRecord()] as never);
+      const sendFile = jest
+        .spyOn(express.response, 'sendFile')
+        .mockImplementation(function (this: express.Response, _path, callback) {
+          this.status(200).end('parcial');
+          (callback as (err: Error) => void)(new Error('cliente desconectado'));
+        });
 
-    await http.http().post('/ciaels/seed').expect(201, { message: 'ok' });
+      await http.http().get('/ciaels/download/excel').expect(200, 'parcial');
+
+      sendFile.mockRestore();
+    });
   });
 
   describe('por id', () => {
@@ -295,17 +300,6 @@ describe('CiaelsController (HTTP)', () => {
       await http.http().get('/ciaels/5').expect(200, { id: 5 });
 
       expect(service.findOne).toHaveBeenCalledWith(5);
-    });
-
-    it('PATCH y DELETE /ciaels/:id delegan al servicio', async () => {
-      service.update.mockReturnValue({ id: 5 } as never);
-      service.remove.mockReturnValue('ok');
-
-      await http.http().patch('/ciaels/5').send({}).expect(200);
-      await http.http().delete('/ciaels/5').expect(200);
-
-      expect(service.update).toHaveBeenCalledWith(5, {});
-      expect(service.remove).toHaveBeenCalledWith(5);
     });
   });
 });

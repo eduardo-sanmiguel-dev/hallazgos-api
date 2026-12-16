@@ -24,11 +24,7 @@ import { BodyPart } from '../body-parts/entities/body-part.entity.js';
 import { AtAgent } from '../at-agents/entities/at-agent.entity.js';
 import { Country } from '../countries/entities/country.entity.js';
 import { Machine } from '../machines/entities/machine.entity.js';
-import {
-  CreateCiaelDto,
-  FiltersCiaelDto,
-  UpdateCiaelDto,
-} from './dto/index.js';
+import { CreateCiaelDto, FiltersCiaelDto } from './dto/index.js';
 import { Genre } from '../genres/entities/genre.entity.js';
 import { Zone } from '../zones/entities/zone.entity.js';
 import { Area } from '../areas/entities/area.entity.js';
@@ -333,19 +329,16 @@ export class CiaelsService {
       throw new NotFoundException(`Cargo #${accidentPositionId} no encontrado`);
     }
 
-    let machine: Machine;
+    let existingMachine: Machine | undefined;
     if (machineId) {
-      machine = await this.machineRepository.findOne({
+      existingMachine = await this.machineRepository.findOne({
         where: { id: machineId, isActive: true },
       });
-      if (!machine) {
+      if (!existingMachine) {
         throw new NotFoundException(
           `Máquina o equipo #${machineId} no encontrado`,
         );
       }
-    } else {
-      // Sin id, el nombre es obligatorio (validado al inicio).
-      machine = await this.machineRepository.save({ name: machineName });
     }
 
     const associatedTask = await this.associatedTaskRepository.findOne({
@@ -424,35 +417,45 @@ export class CiaelsService {
       ? getElapsedMonths(employee.dateOfAdmission)
       : null;
 
-    const newCiael = await this.ciaelRepository.save({
-      manufacturingPlant,
-      description,
-      typeOfEvent,
-      createdBy,
-      employee,
-      eventDate,
-      cieDiagnosis,
-      ...(daysOfDisability && { daysOfDisability }),
-      zone,
-      bodyPart,
-      atAgent,
-      typeOfInjury,
-      atMechanism,
-      workingDay,
-      timeWorked,
-      usualWork,
-      typeOfLink,
-      isDeath,
-      accidentPosition,
-      machine,
-      isInside,
-      monthsOfSeniority,
-      associatedTask,
-      areaLeader,
-      riskFactor,
-      natureOfEvent,
-      ...(managerId && { manager }),
-    });
+    // La máquina nueva y el CIAEL se guardan en la misma transacción (después
+    // de validar todos los catálogos): así nunca quedan máquinas huérfanas.
+    const newCiael = await this.ciaelRepository.manager.transaction(
+      async (managerTx) => {
+        const machine =
+          existingMachine ??
+          (await managerTx.getRepository(Machine).save({ name: machineName }));
+
+        return managerTx.getRepository(Ciael).save({
+          manufacturingPlant,
+          description,
+          typeOfEvent,
+          createdBy,
+          employee,
+          eventDate,
+          cieDiagnosis,
+          ...(daysOfDisability && { daysOfDisability }),
+          zone,
+          bodyPart,
+          atAgent,
+          typeOfInjury,
+          atMechanism,
+          workingDay,
+          timeWorked,
+          usualWork,
+          typeOfLink,
+          isDeath,
+          accidentPosition,
+          machine,
+          isInside,
+          monthsOfSeniority,
+          associatedTask,
+          areaLeader,
+          riskFactor,
+          natureOfEvent,
+          ...(managerId && { manager }),
+        });
+      },
+    );
 
     const ciael = await this.ciaelRepository.findOne({
       where: { id: newCiael.id },
@@ -562,19 +565,5 @@ export class CiaelsService {
     }
 
     return ciael;
-  }
-
-  update(id: number, updateCiaelDto: UpdateCiaelDto) {
-    return { id, updateCiaelDto };
-  }
-
-  remove(id: number) {
-    return `Esta acción elimina el registro CIAEL #${id}`;
-  }
-
-  async seed() {
-    return {
-      message: 'Se llamó al método seed',
-    };
   }
 }

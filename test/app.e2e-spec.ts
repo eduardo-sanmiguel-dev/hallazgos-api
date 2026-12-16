@@ -386,11 +386,36 @@ describe('API (e2e)', () => {
       expect(authService.loginRestorePassword).not.toHaveBeenCalled();
     });
 
-    it('con el token pasa al servicio y pone la cookie de sesión', async () => {
+    it.each([
+      ['vacía', '', 'Dato obligatorio.'],
+      ['corta (< 8)', '1234567', 'Debe tener al menos 8 caracteres.'],
+    ])(
+      'rechaza contraseña %s (400) y no llega al servicio',
+      async (_caso, password, expected) => {
+        const response = await restore({ ...validBody, password }).expect(400);
+
+        expect(response.body.errors).toEqual({ password: expected });
+        expect(authService.loginRestorePassword).not.toHaveBeenCalled();
+      },
+    );
+
+    it('check-token-restore-password rechaza cuerpo sin token válido (400)', async () => {
+      const response = await request(restoreApp.getHttpServer())
+        .post('/auth/check-token-restore-password')
+        .send({})
+        .expect(400);
+
+      expect(response.body.errors).toEqual({ token: 'Dato obligatorio.' });
+    });
+
+    it('con el token pasa al servicio y pone la cookie de sesión sin exponer el token', async () => {
       const response = await restore(validBody).expect(201);
 
       expect(authService.loginRestorePassword).toHaveBeenCalledWith(validBody);
       expect(response.headers['set-cookie']).toEqual(['token=abc; Path=/']);
+      expect(response.body).toEqual({
+        message: 'Inicio de sesión correctamente.',
+      });
     });
 
     it('limita a 10 intentos por minuto por IP', async () => {

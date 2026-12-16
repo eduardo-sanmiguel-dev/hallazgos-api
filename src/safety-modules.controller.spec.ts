@@ -92,8 +92,6 @@ describe('IcsController (HTTP)', () => {
 
     await http.http().get('/ics/4').expect(200);
     expect(service.findOne).toHaveBeenCalledWith(4);
-    await http.http().patch('/ics/4').send({}).expect(200);
-    expect(service.update).toHaveBeenCalledWith(4, {});
     await http.http().delete('/ics/4').expect(200);
     expect(service.remove).toHaveBeenCalledWith(4);
     await http.close();

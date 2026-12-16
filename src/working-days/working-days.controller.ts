@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
 } from '@nestjs/common';
 
@@ -29,22 +30,22 @@ export class WorkingDaysController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.workingDaysService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.workingDaysService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateWorkingDayDto: UpdateWorkingDayDto,
   ) {
-    return this.workingDaysService.update(+id, updateWorkingDayDto);
+    return this.workingDaysService.update(id, updateWorkingDayDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.workingDaysService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.workingDaysService.remove(id);
   }
 }

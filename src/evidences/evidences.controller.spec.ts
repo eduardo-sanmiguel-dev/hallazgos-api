@@ -81,7 +81,7 @@ describe('EvidencesController (HTTP)', () => {
     });
   });
 
-  it('POST /evidences/solution/:id pasa id, archivo y descripción', async () => {
+  it('POST /evidences/solution/:id pasa id, archivo y descripción (o vacío si falta)', async () => {
     await http
       .http()
       .post('/evidences/solution/12')
@@ -89,6 +89,15 @@ describe('EvidencesController (HTTP)', () => {
       .expect(201);
 
     expect(service.saveSolution).toHaveBeenCalledWith(12, undefined, 'Listo');
+
+    await http.http().post('/evidences/solution/12').expect(201);
+    expect(service.saveSolution).toHaveBeenLastCalledWith(12, undefined, '');
+
+    await http
+      .http()
+      .post('/evidences/solution/12')
+      .field({ descriptionSolution: 'x'.repeat(5001) })
+      .expect(400);
   });
 
   it('POST /evidences/process/:id pasa el id numérico', async () => {
@@ -206,12 +215,6 @@ describe('EvidencesController (HTTP)', () => {
       .send({ responsibleIds: [3, 3] })
       .expect(400);
     expect(service.reassignResponsibles).toHaveBeenCalledTimes(1);
-  });
-
-  it('PATCH /evidences/:id llega al servicio con el id numérico', async () => {
-    await http.http().patch('/evidences/12').send({}).expect(200);
-
-    expect(service.update).toHaveBeenCalledWith(12, {});
   });
 
   it('DELETE /evidences/:id cancela', async () => {

@@ -42,12 +42,22 @@ español.
    `isAdmin`, `manufacturingPlantIds`). Los servicios son singleton: nunca
    guardar el usuario en una propiedad. Fuera de una petición HTTP (cron,
    mail-worker) no hay contexto y lanza error.
-2. **Todo dato operativo se limita a las plantas del usuario.** Un
-   `manufacturingPlantId` del cliente pasa por `UserPlantPipe` /
-   `OptionalUserPlantPipe` o `requestContext.assertManufacturingPlant()`. Un
-   registro de otra planta responde **404, no 403**.
-3. **Escrituras de catálogos: `@UseGuards(AdminGuard)`.** Listar inactivos con
+2. **Todo dato operativo y catálogo por planta se limita a las plantas del usuario.**
+   Un `manufacturingPlantId` del cliente pasa por `UserPlantPipe` /
+   `OptionalUserPlantPipe` o `requestContext.assertManufacturingPlant()`.
+   `ZonesService`, `AreasService` y `ProcessesService` filtran listados y
+   `findOne` por `requestContext.scopedPlantIds` (sin exponer `email`/
+   `tokenVersion` en `createdBy`/`updatedBy`) y sus controladores incluyen las
+   plantas ordenadas en la llave de `cachedCatalog`. Un registro de otra planta
+   responde **404, no 403**.
+3. **Permisos en controladores:** escrituras de catálogos y `GET /users/:id`
+   llevan `@UseGuards(AdminGuard)` (`GET /users` sigue abierto a usuarios
+   autenticados para selectores de responsables/supervisores). `EppsController`
+   lleva `@UseGuards(EppAccessGuard)` a nivel de clase (protege lecturas,
+   escrituras y descargas). Listar inactivos con
    `catalogIncludesInactive(query.includeInactive)` (403 a no administradores).
+   Todo parámetro numérico de ruta o consulta (`:id`, `:mainTypeId`, etc.) usa
+   `ParseIntPipe` en vez de `+id`.
 4. **Errores: excepciones de Nest con mensaje en español para el usuario
    final.** El `code` de la respuesta (`ERROR_CODES`) es contrato con la UI; el
    texto puede cambiar. Para un caso que la UI deba distinguir:
@@ -61,6 +71,9 @@ español.
    `buildFindOrder`; nunca interpolar `orderBy` en SQL. Paginación con
    `findPaginated` → `{ data, count }`; `limit = -1` trae todo.
 7. **`@Idempotent()` en todo endpoint que cree registros o mande correos.**
+   Para cuerpos JSON se valida también el SHA-256 del payload (`payload_hash`):
+   reutilizar la misma `Idempotency-Key` en la misma ruta con payload distinto
+   responde **422** (`IDEMPOTENCY_KEY_MISMATCH`).
 8. **Correo solo por el outbox:** `mailService.withOutbox(manager, ...)` dentro
    de la transacción; lo envía `mail-worker`. Fuera de `withOutbox`,
    `MailService` lanza error a propósito.
@@ -72,8 +85,11 @@ español.
     Cada planta tiene su zona IANA (`manufacturing_plant."timeZone"`; plantas
     del mismo país pueden tener zonas distintas). Para mostrar o calcular "el
     día" se usa esa zona: `formatDateTime`, `parseDayBoundary` y
-    `src/shared/utils/timezone.ts`, nunca la zona del proceso. En SQL:
-    `AT TIME ZONE mp."timeZone"` o `DATE_TRUNC('month', NOW(), zona)`.
+    `src/shared/utils/timezone.ts`, nunca la zona del proceso. Leer la zona en
+    memoria desde `requestContext.currentUserOrNull?.manufacturingPlants` antes
+    de consultar PostgreSQL (p. ej. `DashboardService.plantTimeZone` y
+    `buildCreatedAtRanges`), y preferir rangos `timestamptz` constantes
+    indexables sobre subconsultas correlacionadas o `date_part(...)`.
 11. **Archivos del usuario:** rutas con `safe-file-path`, imágenes con
     `image-upload` (si la petición falla, un interceptor global las borra).
 12. **Migraciones:** SQL a mano, idempotente (`IF NOT EXISTS`), con `down` y un
@@ -124,10 +140,18 @@ pnpm test:db       # si cambió SQL, una migración o una transacción
   (descifra los correos en cola).
 - `data/hds/` y `public/static/images/evidences/` son datos reales.
 - **Caché Redis** (`src/shared/cache`, `CACHE_REDIS_URL`): listados de
-  catálogos (`cachedCatalog`) y gráficas `*-by-filters` del dashboard. Se
-  invalida con cada escritura de TypeORM; una escritura con SQL crudo
-  (`manager.query`) **no** lo invalida. Solo se cachea lo que no depende del
-  usuario, o con lo que sí en la llave (`cacheScope()` del dashboard).
+  catálogos (`cachedCatalog`, con `scope` de plantas cuando el catálogo está
+  aislado por planta), gráficas `*-by-filters` del dashboard y sesiones de
+  usuario (`rememberDirect` con 1 roundtrip `MGET` en `cache:sessions:user:<id>`
+  e invalidación directa `DEL` por usuario; los cambios de `ManufacturingPlant`
+  invalidan la generación global de `sessions`). Se invalida con cada escritura
+  de TypeORM (excluyendo entidades que no afectan gráficas cacheadas, como
+  `Comment` o EPP); una escritura con SQL crudo (`manager.query`) **no** lo
+  invalida. Solo se cachea lo que no depende del usuario, o con lo que sí en la
+  llave (`cacheScope()` del dashboard).
+- **Pool de PostgreSQL (`src/config/db-pool.config.ts`):** incluye
+  `statement_timeout` de 30 s por defecto (`DB_STATEMENT_TIMEOUT_MS`, `0` lo
+  desactiva) para cortar consultas colgadas sin afectar reportes legítimos.
 - **Trazas (OpenTelemetry → OpenObserve, solo producción):** HTTP, Express y
   SQL se trazan solos. Trabajo pesado dentro de Node (imágenes, PDF, Excel,
   correos, archivos) va en `traced()` de `src/shared/tracing` para que una

@@ -5,6 +5,7 @@
  */
 import { type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { parseCookie } from 'cookie';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
@@ -35,6 +36,18 @@ import { User } from '../../src/users/entities/user.entity.js';
 import { recreateTestSchema, createTestDataSource } from './test-database.js';
 
 export const API = '/api/v1';
+/** Extrae el JWT de la última cookie `token` enviada en `Set-Cookie`. */
+export const tokenFromCookie = (response: {
+  headers: Record<string, unknown>;
+}): string => {
+  const header = response.headers['set-cookie'];
+  const cookies = Array.isArray(header) ? header : header ? [header] : [];
+  for (let i = cookies.length - 1; i >= 0; i -= 1) {
+    const token = parseCookie(String(cookies[i])).token;
+    if (token) return token;
+  }
+  return '';
+};
 /** Origen del UI: el que manda el navegador y acepta OriginMiddleware. */
 export const UI_ORIGIN = () =>
   originOf(process.env.FRONTEND_URL || 'http://localhost:3000');
@@ -111,12 +124,12 @@ export const createE2eApp = async (
     return token ? req.set('Authorization', `Bearer ${token}`) : req;
   };
 
-  /** Inicia sesión con una cuenta de prueba y devuelve el token. */
+  /** Inicia sesión con una cuenta de prueba y devuelve el token de la cookie. */
   const login = async (email: string) => {
     const res = await call('post', '/auth/login')
       .send({ email, password: TEST_PASSWORD })
       .expect(201);
-    return res.body.token as string;
+    return tokenFromCookie(res);
   };
 
   const tokens = {

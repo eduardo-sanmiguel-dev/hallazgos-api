@@ -44,6 +44,7 @@ export class PdfRendererService implements OnModuleDestroy {
       size: PDF_WORKERS,
       maxQueue: PDF_MAX_QUEUE,
       resourceLimits: { maxOldGenerationSizeMb: PDF_WORKER_MEMORY_MB },
+      taskTimeoutMs: 60_000,
     },
   );
 

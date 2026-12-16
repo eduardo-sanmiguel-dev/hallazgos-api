@@ -27,10 +27,7 @@ describe('EquipmentsController (HTTP)', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
-  it('POST seed y GET :id', async () => {
-    await http.http().post('/equipments/seed').expect(201);
-    expect(service.seed).toHaveBeenCalled();
-
+  it('GET :id devuelve el equipo con el id numérico', async () => {
     await http.http().get('/equipments/5').expect(200);
     expect(service.findOne).toHaveBeenCalledWith(5);
   });

@@ -33,6 +33,7 @@ export class Ics {
   @Column({
     nullable: true,
   })
+  @Index('IDX_ics_imgEvidence')
   imgEvidence?: string;
 
   @Column()

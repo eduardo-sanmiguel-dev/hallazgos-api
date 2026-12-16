@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
 } from '@nestjs/common';
@@ -36,22 +37,22 @@ export class AssociatedTasksController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.associatedTasksService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.associatedTasksService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateAssociatedTaskDto: UpdateAssociatedTaskDto,
   ) {
-    return this.associatedTasksService.update(+id, updateAssociatedTaskDto);
+    return this.associatedTasksService.update(id, updateAssociatedTaskDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.associatedTasksService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.associatedTasksService.remove(id);
   }
 }

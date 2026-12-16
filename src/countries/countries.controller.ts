@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
 } from '@nestjs/common';
 
@@ -29,19 +30,19 @@ export class CountriesController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.countriesService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.countriesService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
-  update(@Param('id') id: string, @Body() updateCountryDto: UpdateCountryDto) {
-    return this.countriesService.update(+id, updateCountryDto);
+  update(@Param('id', ParseIntPipe) id: number, @Body() updateCountryDto: UpdateCountryDto) {
+    return this.countriesService.update(id, updateCountryDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.countriesService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.countriesService.remove(id);
   }
 }

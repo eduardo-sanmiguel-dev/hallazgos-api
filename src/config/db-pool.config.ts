@@ -15,6 +15,9 @@ export const DB_POOL_DEFAULTS = {
   min: 2,
   // Las que sobran del mínimo se cierran tras 5 min sin uso.
   idleTimeoutMillis: 5 * 60 * 1000,
+  // Tiempo máximo por sentencia SQL: corta consultas colgadas sin afectar
+  // reportes ni exportaciones legítimas (0 lo desactiva).
+  statementTimeoutMs: 30_000,
 } as const;
 
 const positiveInt = (value: string | undefined, fallback: number) => {
@@ -40,6 +43,11 @@ export const dbPoolOptions = (env: NodeJS.ProcessEnv = process.env) => {
     ),
     // Sin esto, con el pool lleno una petición esperaría conexión sin límite.
     connectionTimeoutMillis: 10_000,
+    // Límite por sentencia en PostgreSQL (ms; 0 = sin límite).
+    statement_timeout: positiveInt(
+      env.DB_STATEMENT_TIMEOUT_MS,
+      DB_POOL_DEFAULTS.statementTimeoutMs,
+    ),
     // Conexiones de larga vida: detecta las que se cortaron en la red.
     keepAlive: true,
   };

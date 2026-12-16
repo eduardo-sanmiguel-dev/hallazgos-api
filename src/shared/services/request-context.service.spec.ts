@@ -95,6 +95,7 @@ describe('RequestContextService', () => {
           expect(service.userId).toBe(5);
           expect(service.isAdmin).toBe(true);
           expect(service.manufacturingPlantIds).toEqual([1, 3]);
+          expect(service.sortedManufacturingPlantIds).toEqual([1, 3]);
         },
       );
     });
@@ -109,7 +110,23 @@ describe('RequestContextService', () => {
     it('sin sesión: userOrNull es null y user responde 401', () => {
       within(undefined, () => {
         expect(service.userOrNull).toBeNull();
+        expect(service.currentUserOrNull).toBeNull();
+        expect(service.scopedPlantIds).toBeNull();
         expect(() => service.user).toThrow(UnauthorizedException);
+      });
+    });
+
+    it('fuera de una petición HTTP currentUserOrNull y scopedPlantIds son null', () => {
+      expect(service.currentUserOrNull).toBeNull();
+      expect(service.scopedPlantIds).toBeNull();
+    });
+
+    it('scopedPlantIds devuelve ids numéricos o vacío si el usuario no tiene plantas', () => {
+      within({ id: 5, manufacturingPlants: [{ id: 1 }, { id: '3' }] }, () => {
+        expect(service.scopedPlantIds).toEqual([1, 3]);
+      });
+      within({ id: 6 }, () => {
+        expect(service.scopedPlantIds).toEqual([]);
       });
     });
   });

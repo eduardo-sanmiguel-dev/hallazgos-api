@@ -38,7 +38,7 @@ describe('AuthController', () => {
     ['login', 'login'],
     ['loginRestorePassword', 'loginRestorePassword'],
   ] as const)(
-    '%s pone la cookie y devuelve el token en el cuerpo',
+    '%s pone la cookie de sesión y no expone el token en el cuerpo',
     async (method, serviceMethod) => {
       auth[serviceMethod].mockResolvedValue([LEGACY, COOKIE]);
       const response = fakeResponse();
@@ -54,26 +54,8 @@ describe('AuthController', () => {
       ]);
       expect(body).toEqual({
         message: 'Inicio de sesión correctamente.',
-        token: 'abc.def.ghi',
       });
-    },
-  );
-
-  it.each(['login', 'loginRestorePassword'] as const)(
-    '%s devuelve token vacío si la cookie no trae token',
-    async (method) => {
-      auth[method].mockResolvedValue([LEGACY, 'otra=1; Path=/']);
-      const response = fakeResponse();
-
-      const body = await controller[method](
-        { email: 'persona@hallazgos.test', password: 'x', token: 't' },
-        response,
-      );
-
-      expect(body).toEqual({
-        message: 'Inicio de sesión correctamente.',
-        token: '',
-      });
+      expect(body).not.toHaveProperty('token');
     },
   );
 
@@ -120,7 +102,9 @@ describe('AuthController', () => {
     await expect(controller.checkToken()).resolves.toEqual({
       message: 'Token válido.',
     });
-    await expect(controller.checkTokenRestorePassword('abc')).resolves.toEqual({
+    await expect(
+      controller.checkTokenRestorePassword({ token: 'abc' }),
+    ).resolves.toEqual({
       message: 'ok',
     });
     expect(auth.checkTokenRestorePassword).toHaveBeenCalledWith('abc');

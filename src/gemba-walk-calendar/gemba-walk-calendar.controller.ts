@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
   UseGuards,
@@ -38,8 +39,8 @@ export class GembaWalkCalendarController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.gembaWalkCalendarService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.gembaWalkCalendarService.findOne(id);
   }
 
   // Actualiza varios eventos a la vez.
@@ -51,7 +52,7 @@ export class GembaWalkCalendarController {
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.gembaWalkCalendarService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.gembaWalkCalendarService.remove(id);
   }
 }

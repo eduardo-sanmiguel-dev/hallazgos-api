@@ -6,7 +6,7 @@
  * proceso).
  */
 import { Zone } from '../../src/zones/entities/zone.entity.js';
-import { createE2eApp, type E2eApp } from './e2e-app.js';
+import { createE2eApp, tokenFromCookie, type E2eApp } from './e2e-app.js';
 import { TEST_PASSWORD } from './fixtures.js';
 import { countMatching, recordQueries } from './query-recorder.js';
 
@@ -37,13 +37,25 @@ describe('E2E: usuarios', () => {
       .call('post', '/auth/login')
       .send({ email: newUser.email, password: newUser.password })
       .expect(201);
-    expect(res.body.token).toEqual(expect.any(String));
+    expect(tokenFromCookie(res).length).toBeGreaterThan(0);
+    expect(res.body).not.toHaveProperty('token');
   });
 
   it.each([
     [
       'sin contraseña',
       { ...newUser, email: 'x1@hallazgos.test', password: '' },
+      400,
+    ],
+    [
+      'con contraseña corta (< 8)',
+      { ...newUser, email: 'x1b@hallazgos.test', password: '1234567' },
+      400,
+    ],
+    ['con correo no válido', { ...newUser, email: 'no-es-correo' }, 400],
+    [
+      'con rol no permitido',
+      { ...newUser, email: 'x1c@hallazgos.test', rule: 'SuperAdmin' },
       400,
     ],
     [
@@ -206,7 +218,7 @@ describe('E2E: usuarios', () => {
           password: newUser.password,
         })
         .expect(201);
-      plantAdmin = res.body.token;
+      plantAdmin = tokenFromCookie(res);
     });
 
     it('no puede cambiar contraseña, rol ni plantas de un usuario que también es de otra planta', async () => {
@@ -252,10 +264,11 @@ describe('E2E: usuarios', () => {
     });
 
     it('sí gestiona a los usuarios que son solo de su planta', async () => {
-      await e2e
+      const updated = await e2e
         .call('patch', `/users/${onlyHisPlant}`, plantAdmin)
         .send(edit('solo.tepo@hallazgos.test', ['Tepotzotlán']))
         .expect(200);
+      expect(updated.body).not.toHaveProperty('password');
       await e2e
         .call('delete', `/users/${onlyHisPlant}`, plantAdmin)
         .expect(200);

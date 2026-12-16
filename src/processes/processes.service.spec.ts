@@ -115,6 +115,30 @@ describe('ProcessesService', () => {
         id: 'DESC',
       });
     });
+
+    it('en petición HTTP filtra solo por las plantas del usuario y devuelve vacío para planta ajena', async () => {
+      await as(() => service.findAll({} as never));
+      expect(where().manufacturingPlant.id.value).toEqual([1, 2]);
+
+      processes.find.mockClear();
+      await as(() => service.findAll({ manufacturingPlantId: 1 } as never));
+      expect(where().manufacturingPlant.id.value).toEqual([1]);
+
+      processes.find.mockClear();
+      await expect(
+        as(() => service.findAll({ manufacturingPlantId: 3 } as never)),
+      ).resolves.toEqual([]);
+      await expect(
+        as(() =>
+          service.findAll({
+            manufacturingPlantId: 3,
+            page: 1,
+            limit: 10,
+          } as never),
+        ),
+      ).resolves.toEqual({ data: [], count: 0 });
+      expect(processes.find).not.toHaveBeenCalled();
+    });
   });
 
   describe('findOne', () => {
@@ -133,6 +157,22 @@ describe('ProcessesService', () => {
         id: 3,
         manufacturingPlant: { isActive: true },
       });
+    });
+
+    it('en petición HTTP limita por plantas del usuario y responde 404 sin plantas o con proceso ajeno', async () => {
+      await expect(
+        runAsUser(buildUser({ manufacturingPlants: [] }), () =>
+          service.findOne(3),
+        ),
+      ).rejects.toThrow(new NotFoundException('Proceso #3 no encontrado'));
+
+      processes.findOne.mockResolvedValue({
+        ...stored(),
+        manufacturingPlant: { id: 3 },
+      } as Processes);
+      await expect(as(() => service.findOne(3))).rejects.toThrow(
+        new NotFoundException('Proceso #3 no encontrado'),
+      );
     });
   });
 

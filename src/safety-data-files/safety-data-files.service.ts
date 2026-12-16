@@ -80,17 +80,22 @@ export class SafetyDataFilesService {
       );
     }
 
-    await this.moveIntoPlace(file.path, name);
     try {
-      const saved = await this.safetyDataFileRepository.save(
-        this.safetyDataFileRepository.create({ name }),
+      // Primero se reserva el nombre en BD dentro de la transacción: si otra
+      // subida gana la carrera (23505), nunca se sobrescribe ni se borra el
+      // PDF de la ganadora. Si falla mover el archivo, la transacción hace
+      // rollback y no queda fila huérfana.
+      const saved = await this.safetyDataFileRepository.manager.transaction(
+        async (manager) => {
+          const repository = manager.getRepository(SafetyDataFile);
+          const created = await repository.save(repository.create({ name }));
+          await this.moveIntoPlace(file.path, name);
+          return created;
+        },
       );
       this.logger.log(`HDS subida: ${name}`);
       return saved;
     } catch (error) {
-      // Sin registro no debe quedar el archivo (p. ej. otra subida con el
-      // mismo nombre ganó por milisegundos: unique).
-      await unlink(this.pathOf(name)).catch(() => undefined);
       if ((error as { code?: string }).code === '23505') {
         throw new ConflictException(`Ya existe una HDS llamada "${name}".`);
       }

@@ -5,6 +5,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
   UseGuards,
@@ -41,12 +42,6 @@ export class EquipmentsController {
     });
   }
 
-  @Post('seed')
-  @UseGuards(AdminGuard)
-  seed() {
-    return this.equipmentsService.seed();
-  }
-
   @Get()
   findAll(
     // Sin planta: las del usuario. Con planta ajena: 404.
@@ -79,19 +74,19 @@ export class EquipmentsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.equipmentsService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.equipmentsService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateEquipmentDto: UpdateEquipmentDto,
     @Body('manufacturingPlantId', OptionalUserPlantPipe)
     manufacturingPlantId: number | undefined,
   ) {
-    return this.equipmentsService.update(+id, {
+    return this.equipmentsService.update(id, {
       ...updateEquipmentDto,
       ...(manufacturingPlantId && { manufacturingPlantId }),
     });
@@ -99,7 +94,7 @@ export class EquipmentsController {
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.equipmentsService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.equipmentsService.remove(id);
   }
 }

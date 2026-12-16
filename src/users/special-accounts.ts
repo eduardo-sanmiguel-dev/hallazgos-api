@@ -19,7 +19,13 @@ export const RESTRICTED_DASHBOARD_EMAILS: readonly string[] = [
 ];
 
 const inList = (list: readonly string[], user: Pick<User, 'email'>) =>
-  list.includes(user.email?.trim().toLowerCase());
+  list.includes(
+    user.email
+      ?.normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase(),
+  );
 
 export const isHdsOnly = (user: Pick<User, 'email'>): boolean =>
   inList(HDS_ONLY_EMAILS, user);

@@ -284,6 +284,31 @@ describe('EppsController (HTTP)', () => {
       expect(String(sheet.cell('B34').value())).toContain('Ana Pérez');
     });
 
+    it('con más de 25 entregas desplaza el texto legal sin sobrescribirlo', async () => {
+      const manyEquipments = Array.from({ length: 26 }, (_, idx) => ({
+        equipment: { name: `Equipo ${idx + 1}` },
+        deliveryDate: new Date('2026-10-01T00:00:00Z'),
+        observations: '',
+      }));
+      service.findEppsByEmployeeId.mockResolvedValue([
+        {
+          ...history()[0],
+          equipments: manyEquipments,
+        },
+      ] as never);
+
+      const res = await http
+        .http()
+        .get('/epps/download/file/7')
+        .buffer(true)
+        .parse(binaryParser)
+        .expect(200);
+
+      const sheet = (await XlsxPopulate.fromDataAsync(res.body)).sheet(0);
+      expect(sheet.cell('B34').value()).toBe('Equipo 26');
+      expect(String(sheet.cell('B35').value())).toContain('Ana Pérez');
+    });
+
     it('un empleado sin EPP registrados responde 404 (antes 500)', async () => {
       service.findEppsByEmployeeId.mockResolvedValue([]);
 
@@ -385,17 +410,20 @@ describe('EppsController (HTTP)', () => {
 
       sendFile.mockRestore();
     });
-  });
 
-  it('PATCH y DELETE /epps/:id delegan al servicio', async () => {
-    service.update.mockReturnValue({ id: 50 } as never);
-    service.remove.mockReturnValue('ok');
+    it('si el envío falla cuando ya salieron las cabeceras no reenvía 500', async () => {
+      service.findEppsByEmployeeId.mockResolvedValue(history() as never);
+      const sendFile = jest
+        .spyOn(express.response, 'sendFile')
+        .mockImplementation(function (this: express.Response, _path, callback) {
+          this.status(200).end('parcial');
+          (callback as (err: Error) => void)(new Error('cliente desconectado'));
+        });
 
-    await http.http().patch('/epps/50').send({}).expect(200);
-    await http.http().delete('/epps/50').expect(200);
+      await http.http().get('/epps/download/file/7').expect(200, 'parcial');
 
-    expect(service.update).toHaveBeenCalledWith(50, {});
-    expect(service.remove).toHaveBeenCalledWith(50);
+      sendFile.mockRestore();
+    });
   });
 
   it('GET /epps/:id devuelve la entrega', async () => {
@@ -429,6 +457,11 @@ describe('EppsController: integridad de la entrega', () => {
     },
     {
       employeeId: 7,
+      signature: 'no-es-png',
+      equipments: [{ id: 3, quantity: 1, observations: '' }],
+    },
+    {
+      employeeId: 7,
       signature: SIGNATURE,
       equipments: [
         { id: 3, quantity: 1, observations: '' },
@@ -436,7 +469,7 @@ describe('EppsController: integridad de la entrega', () => {
       ],
     },
   ])(
-    'rechaza firmas vacías, cantidades fraccionarias y equipos duplicados',
+    'rechaza firmas vacías o no PNG, cantidades fraccionarias y equipos duplicados',
     async (body) => {
       const http = await createHttpTestApp({
         controllers: [EppsController],
@@ -451,4 +484,25 @@ describe('EppsController: integridad de la entrega', () => {
       }
     },
   );
+
+  it('protege lecturas y descargas con EppAccessGuard a nivel de clase', async () => {
+    const http = await createHttpTestApp({
+      controllers: [EppsController],
+      providers: [mockProvider(EppsService)],
+      user: buildUser({
+        manufacturingPlants: [buildManufacturingPlant({ id: 1 })],
+      }),
+    });
+    try {
+      await http
+        .http()
+        .get('/epps')
+        .query({ manufacturingPlantId: 1 })
+        .expect(403);
+      await http.http().get('/epps/50').expect(403);
+      await http.http().get('/epps/download/file/7').expect(403);
+    } finally {
+      await http.close();
+    }
+  });
 });

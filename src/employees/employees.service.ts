@@ -26,7 +26,6 @@ import {
   FiltersEmployeeDto,
   UpdateEmployeeDto,
 } from './dto/index.js';
-import { Zone } from '../zones/entities/zone.entity.js';
 import { buildFindOrder, type SortQuery } from '../shared/utils/sort.js';
 import {
   EMPLOYEE_DEFAULT_SORT,
@@ -45,8 +44,6 @@ export class EmployeesService {
   constructor(
     @InjectRepository(Employee)
     private readonly employeeRepository: Repository<Employee>,
-    @InjectRepository(Zone)
-    private readonly zoneRepository: Repository<Zone>,
     @InjectRepository(EmployeeArea)
     private readonly employeeAreaRepository: Repository<EmployeeArea>,
     @InjectRepository(EmployeePosition)
@@ -446,11 +443,5 @@ export class EmployeesService {
       id,
       isActive: false,
     });
-  }
-
-  async seed() {
-    this.zoneRepository;
-
-    return { message: 'Carga inicial de colaboradores completada.' };
   }
 }

@@ -18,7 +18,9 @@ export class AssociatedTasksService {
   ) {}
 
   create(createAssociatedTaskDto: CreateAssociatedTaskDto) {
-    return this.associatedTaskRepository.create(createAssociatedTaskDto);
+    return this.associatedTaskRepository.save(
+      this.associatedTaskRepository.create(createAssociatedTaskDto),
+    );
   }
 
   findAll(filtersAssociatedTaskDto: FiltersAssociatedTaskDto) {

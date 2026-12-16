@@ -340,7 +340,14 @@ describe('ExtinguisherInspectionsService', () => {
   });
 
   describe('update', () => {
-    it('actualiza datos y planta, y reemplaza las evaluaciones activas', async () => {
+    beforeEach(() => {
+      inspections.findOne.mockResolvedValue({
+        id: 30,
+        isActive: true,
+      } as never);
+    });
+
+    it('actualiza datos y planta, bloqueando la fila, y reemplaza las evaluaciones activas', async () => {
       await as(() =>
         service.update(30, {
           manufacturingPlantId: 2,
@@ -348,6 +355,10 @@ describe('ExtinguisherInspectionsService', () => {
         }),
       );
 
+      expect(inspections.findOne).toHaveBeenCalledWith({
+        where: { id: 30, isActive: true },
+        lock: { mode: 'pessimistic_write' },
+      });
       expect(inspections.save).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 30,
@@ -403,10 +414,24 @@ describe('ExtinguisherInspectionsService', () => {
       expect(evaluations.queryBuilder.execute).toHaveBeenCalledTimes(1);
       expect(inspections.merge.mock.calls[1][2]).toEqual({});
     });
+
+    it('si se desactivó entre la lectura y el bloqueo responde 404 sin guardar', async () => {
+      inspections.findOne.mockResolvedValue(null);
+
+      await expect(as(() => service.update(30, {}))).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(inspections.save).not.toHaveBeenCalled();
+    });
   });
 
   describe('remove', () => {
-    it('desactiva la inspección y sus evaluaciones y la devuelve', async () => {
+    it('desactiva la inspección (sin reescribir evaluations) y sus evaluaciones y la devuelve', async () => {
+      inspections.queryBuilder.getOne.mockResolvedValue({
+        id: 30,
+        manufacturingPlant: { id: 1 },
+        evaluations: [{ id: 1 }],
+      } as never);
       inspections.findOne.mockResolvedValue({
         id: 30,
         isActive: false,
@@ -418,6 +443,9 @@ describe('ExtinguisherInspectionsService', () => {
       });
       expect(inspections.save).toHaveBeenCalledWith(
         expect.objectContaining({ isActive: false, updatedBy: { id: 10 } }),
+      );
+      expect(inspections.save.mock.calls[0][0]).not.toHaveProperty(
+        'evaluations',
       );
       expect(evaluations.queryBuilder.execute).toHaveBeenCalled();
     });

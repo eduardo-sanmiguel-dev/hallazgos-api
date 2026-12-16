@@ -84,6 +84,20 @@ describe('WorkerPool', () => {
     );
   });
 
+  it('si una tarea excede taskTimeoutMs, termina el hilo y otro atiende la cola', async () => {
+    pool = new WorkerPool<Job, unknown>(FIXTURE, {
+      size: 1,
+      maxQueue: 10,
+      taskTimeoutMs: 40,
+    });
+
+    const slow = pool.run({ op: 'wait', value: 'lento', ms: 500 });
+    const next = pool.run({ op: 'echo', value: 'rapido' });
+
+    await expect(slow).rejects.toThrow('La tarea excedió el tiempo límite');
+    await expect(next).resolves.toBe('rapido');
+  });
+
   it('close rechaza lo que corre y lo que espera, y no acepta más', async () => {
     create(1);
     const running = expect(pool.run({ op: 'wait', ms: 1000 })).rejects.toThrow(

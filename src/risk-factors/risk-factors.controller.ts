@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
 } from '@nestjs/common';
 
@@ -29,22 +30,22 @@ export class RiskFactorsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.riskFactorsService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.riskFactorsService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateRiskFactorDto: UpdateRiskFactorDto,
   ) {
-    return this.riskFactorsService.update(+id, updateRiskFactorDto);
+    return this.riskFactorsService.update(id, updateRiskFactorDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.riskFactorsService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.riskFactorsService.remove(id);
   }
 }

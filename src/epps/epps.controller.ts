@@ -5,7 +5,6 @@ import {
   Get,
   Post,
   Body,
-  Patch,
   Param,
   ParseIntPipe,
   Delete,
@@ -21,6 +20,8 @@ import XlsxPopulate from 'xlsx-populate';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 
+import { traced } from '../shared/tracing/traced.js';
+
 import {
   buildAttachmentContentDisposition,
   createTempDir,
@@ -30,13 +31,14 @@ import {
 import { UserPlantPipe } from '../shared/pipes/index.js';
 import { signatureImagePosition } from './epp-signature-image.js';
 import { Idempotent } from '../idempotency/idempotency.interceptor.js';
-import { CreateEppDto, QueryEppDto, UpdateEppDto } from './dto/index.js';
+import { CreateEppDto, QueryEppDto } from './dto/index.js';
 import { EppsService } from './epps.service.js';
 //import { writeFileSync } from 'fs';
 import { writeFile } from 'fs/promises';
 import { withDefaultPage } from '../shared/dto/pagination.decorators.js';
 
 @Controller('epps')
+@UseGuards(EppAccessGuard)
 export class EppsController {
   private readonly logger = new Logger(EppsController.name);
 
@@ -59,7 +61,6 @@ export class EppsController {
   constructor(private readonly eppsService: EppsService) {}
 
   @Post()
-  @UseGuards(EppAccessGuard)
   @Idempotent()
   create(@Body() createEppDto: CreateEppDto) {
     return this.eppsService.create(createEppDto);
@@ -109,10 +110,10 @@ export class EppsController {
     await this.eppsService.assertEmployeeInUserPlants(employeeId);
 
     const fileName = await this.eppsService.getDownloadFileName(
-      +employeeId,
+      employeeId,
       timeZone,
     );
-    const epps = await this.eppsService.findEppsByEmployeeId(+employeeId);
+    const epps = await this.eppsService.findEppsByEmployeeId(employeeId);
     const epp = epps[0];
 
     // Antes, sin EPP registrados el archivo fallaba al armarse y respondía 500.
@@ -131,60 +132,78 @@ export class EppsController {
     const tempDir = await createTempDir('epp');
     const filePathNewFile = join(tempDir, this.newFileName);
 
-    XlsxPopulate.fromFileAsync(this.filePath)
-      .then((workbook) => {
-        const sheet = workbook.sheet('EPP Personas');
+    const FIRST_ROW = 9;
+    const TEMPLATE_LEGAL_ROW = 34;
+    const MAX_TEMPLATE_ROWS = TEMPLATE_LEGAL_ROW - FIRST_ROW;
+    const extraRows = Math.max(0, equipments.length - MAX_TEMPLATE_ROWS);
+    const legalRow = TEMPLATE_LEGAL_ROW + extraRows;
 
-        const name = epp.employee.name;
-        const code = epp.employee.code;
+    try {
+      await traced(
+        'excel.build',
+        { 'excel.rows': equipments.length },
+        async () => {
+          const populateWorkbook = await XlsxPopulate.fromFileAsync(
+            this.filePath,
+          );
+          const sheet = populateWorkbook.sheet('EPP Personas');
 
-        sheet.cell('B4').value('NOMBRE DEL EMPLEADO: ' + name);
-        sheet.cell('E4').value('CÉDULA: ' + code);
+          const name = epp.employee.name;
+          const code = epp.employee.code;
 
-        const legalTextCell = sheet.cell('B34');
-        const legalTextTemplate = legalTextCell.value();
+          sheet.cell('B4').value('NOMBRE DEL EMPLEADO: ' + name);
+          sheet.cell('E4').value('CÉDULA: ' + code);
 
-        if (typeof legalTextTemplate === 'string') {
-          const legalTextWithEmployeeData = legalTextTemplate
-            .replace(/El Sr\. \(a\)\s*_+/i, `El Sr. (a) ${name}`)
-            .replace(/No:\s*_+/i, `No: ${code}`);
+          const templateLegalCell = sheet.cell(`B${TEMPLATE_LEGAL_ROW}`);
+          const legalTextTemplate = templateLegalCell.value();
+          if (extraRows > 0) {
+            sheet
+              .range(`B${TEMPLATE_LEGAL_ROW}:F${TEMPLATE_LEGAL_ROW + 2}`)
+              .merged(false);
+            templateLegalCell.value(undefined);
+            sheet.range(`B${legalRow}:F${legalRow + 2}`).merged(true);
+          }
 
-          legalTextCell.value(legalTextWithEmployeeData);
-        }
+          sheet.cell('B5').value('CARGO: ' + epp.employee.position.name);
+          sheet.cell('E5').value('ÁREA: ' + epp.employee.area.name);
 
-        sheet.cell('B5').value('CARGO: ' + epp.employee.position.name);
-        sheet.cell('E5').value('ÁREA: ' + epp.employee.area.name);
+          for (const [idx, equipment] of equipments.entries()) {
+            const currentIdx = FIRST_ROW + idx;
 
-        for (const [idx, equipment] of equipments.entries()) {
-          const currentIdx = 9 + idx;
+            sheet.cell(`B${currentIdx}`).value(equipment.equipment.name);
+            sheet
+              .cell(`C${currentIdx}`)
+              .value(
+                formatDateToYYYYMMDD(equipment.deliveryDate.toISOString()),
+              );
+            sheet.cell(`E${currentIdx}`).value(equipment.observations);
+          }
 
-          sheet.cell(`B${currentIdx}`).value(equipment.equipment.name);
-          sheet
-            .cell(`C${currentIdx}`)
-            .value(formatDateToYYYYMMDD(equipment.deliveryDate.toISOString()));
-          sheet.cell(`E${currentIdx}`).value(equipment.observations);
-        }
+          if (typeof legalTextTemplate === 'string') {
+            const legalTextWithEmployeeData = legalTextTemplate
+              .replace(/El Sr\. \(a\)\s*_+/i, `El Sr. (a) ${name}`)
+              .replace(/No:\s*_+/i, `No: ${code}`);
 
-        return workbook.toFileAsync(filePathNewFile);
-      })
-      .then(async () => {
-        const workbook = new ExcelJS.Workbook();
+            sheet.cell(`B${legalRow}`).value(legalTextWithEmployeeData);
+          }
 
-        await workbook.xlsx.readFile(filePathNewFile).then(async () => {
+          await populateWorkbook.toFileAsync(filePathNewFile);
+
+          const workbook = new ExcelJS.Workbook();
+          await workbook.xlsx.readFile(filePathNewFile);
           const worksheet = workbook.worksheets[0];
 
-          worksheet.pageSetup.printArea = 'A1:G36';
-
+          worksheet.pageSetup.printArea = `A1:G${legalRow + 2}`;
           worksheet.getColumn('F').width = 20;
 
           for (const [idx, equipment] of equipments.entries()) {
-            const base64 = Buffer.from(
-              equipment.signature.split(',')[1],
-              'base64',
-            );
+            const encoded = equipment.signature?.split(',')[1];
+            if (!encoded) {
+              throw new Error('La entrega no tiene una firma válida');
+            }
+            const base64 = Buffer.from(encoded, 'base64');
 
-            const currentIdx = 8 + idx;
-
+            const currentIdx = FIRST_ROW - 1 + idx;
             const imagePath = join(tempDir, `${currentIdx}temp-image.png`);
 
             await writeFile(imagePath, base64);
@@ -217,49 +236,44 @@ export class EppsController {
             ext: { width: 720, height: 160 },
           });
 
-          return workbook.xlsx.writeFile(filePathNewFile);
-        });
+          await workbook.xlsx.writeFile(filePathNewFile);
+        },
+      );
 
-        // sendFile en lugar de download: download reemplazaría Content-Disposition
-        // y no incluiría filename*.
-        res.setHeader(
-          'Content-Disposition',
-          buildAttachmentContentDisposition(fileName),
-        );
+      // sendFile en lugar de download: download reemplazaría Content-Disposition
+      // y no incluiría filename*.
+      res.setHeader(
+        'Content-Disposition',
+        buildAttachmentContentDisposition(fileName),
+      );
+      await new Promise<void>((resolve) => {
         res.sendFile(filePathNewFile, (err) => {
           void removeTempDir(tempDir);
-          if (err) {
+          if (err && !res.headersSent) {
             res.status(500).send('Error al descargar el archivo');
           }
+          resolve();
         });
-      })
-      .catch((err) => {
-        void removeTempDir(tempDir);
-        this.logger.error('Error al procesar el archivo', err?.stack ?? err);
-        res.status(500).send('Error al procesar el archivo');
       });
+    } catch (err) {
+      void removeTempDir(tempDir);
+      this.logger.error(
+        'Error al procesar el archivo',
+        (err as Error)?.stack ?? err,
+      );
+      res.status(500).send('Error al procesar el archivo');
+    }
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.eppsService.findOne(+id);
-  }
-
-  @Patch(':id')
-  @UseGuards(EppAccessGuard)
-  update(@Param('id') id: string, @Body() updateEppDto: UpdateEppDto) {
-    return this.eppsService.update(+id, updateEppDto);
-  }
-
-  @Delete(':id')
-  @UseGuards(EppAccessGuard)
-  remove(@Param('id') id: string) {
-    return this.eppsService.remove(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.eppsService.findOne(id);
   }
 
   @Delete('history/:equipmentHistoryId')
-  @UseGuards(EppAccessGuard)
-  removeHistory(@Param('equipmentHistoryId') equipmentHistoryId: string) {
-    return this.eppsService.removeHistory(+equipmentHistoryId);
+  removeHistory(
+    @Param('equipmentHistoryId', ParseIntPipe) equipmentHistoryId: number,
+  ) {
+    return this.eppsService.removeHistory(equipmentHistoryId);
   }
 }

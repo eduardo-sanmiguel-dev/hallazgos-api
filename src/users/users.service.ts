@@ -120,6 +120,17 @@ export class UsersService {
       manufacturingPlantNames,
     );
 
+    this.assertQualifiedAssignmentsInPlants(
+      zoneNames,
+      manufacturingPlants,
+      'Zona',
+    );
+    this.assertQualifiedAssignmentsInPlants(
+      processNames,
+      manufacturingPlants,
+      'Proceso',
+    );
+
     const zones =
       await this.zonesService.findAllByManufacturingPlantNames(zoneNames);
 
@@ -393,7 +404,7 @@ export class UsersService {
    * caché pasó por JSON: las fechas llegan como texto (nada las usa).
    */
   findSessionUser(id: number): Promise<User> {
-    return this.cache.remember('sessions', { id }, () =>
+    return this.cache.rememberDirect('sessions', `user:${id}`, () =>
       this.loadSessionUser(id),
     );
   }
@@ -429,6 +440,29 @@ export class UsersService {
 
     await this.loadAssignments([user], this.listRelations);
     return keepMatching(user, { plant: (plant) => plant.isActive });
+  }
+
+  /**
+   * Varios usuarios activos con sus plantas activas en una sola consulta
+   * (evita N+1 al reasignar responsables dentro de una transacción).
+   */
+  async findManyByIds(ids: number[]): Promise<User[]> {
+    const users = await this.userRepository.find({
+      where: {
+        id: In(ids),
+        isActive: true,
+        manufacturingPlants: { isActive: true },
+      },
+      relations: ['manufacturingPlants'],
+    });
+    const byId = new Map(users.map((user) => [Number(user.id), user]));
+    const missing = ids.find((id) => !byId.has(id));
+    if (missing !== undefined) {
+      throw new NotFoundException(`Usuario #${missing} no encontrado`);
+    }
+    return ids.map((id) =>
+      keepMatching(byId.get(id), { plant: (plant) => plant.isActive }),
+    );
   }
 
   async findSupervisor({
@@ -576,8 +610,9 @@ export class UsersService {
   async getInformationCurrentUser(): Promise<CurrentUser> {
     const userId = this.requestContext.userId;
 
-    // Si es observador de Gemba Walk no depende del usuario cargado (solo de
-    // su id y rol): se consulta a la vez. Se pide en cada carga de la UI.
+    // Observador de Gemba Walk y asignaciones (zonas/procesos) solo dependen
+    // de `userId`: se consultan a la vez que el usuario.
+    const assignmentsStub = { id: userId } as User;
     const [user, isObserver] = await Promise.all([
       this.userRepository.findOne({
         where: {
@@ -593,11 +628,12 @@ export class UsersService {
         userId,
         isAdmin: this.requestContext.isAdmin,
       }),
+      this.loadAssignments([assignmentsStub], ['zones', 'processes']),
     ]);
 
     if (!user) throw new NotFoundException(`Usuario #${userId} no encontrado`);
 
-    await this.loadAssignments([user], ['zones', 'processes']);
+    Object.assign(user, assignmentsStub);
     keepMatching(user, { plant: (plant) => plant.isActive });
     // `password` no se selecciona (select: false): la copia no lo incluye.
     return {
@@ -628,35 +664,52 @@ export class UsersService {
       manufacturingPlantNames,
     );
 
-    let zones = [];
-    let processes = [];
+    const nextRole = rule ?? user.role;
 
-    if (rule === ROLE_SUPERVISOR) {
-      zones =
-        await this.zonesService.findAllByManufacturingPlantNames(zoneNames);
-
-      processes =
-        await this.processesService.findAllByManufacturingPlantNames(
-          processNames,
+    if (nextRole === ROLE_SUPERVISOR) {
+      if (zoneNames !== undefined) {
+        this.assertQualifiedAssignmentsInPlants(
+          zoneNames,
+          manufacturingPlants,
+          'Zona',
         );
+        user.zones =
+          await this.zonesService.findAllByManufacturingPlantNames(zoneNames);
+      }
+      if (processNames !== undefined) {
+        this.assertQualifiedAssignmentsInPlants(
+          processNames,
+          manufacturingPlants,
+          'Proceso',
+        );
+        user.processes =
+          await this.processesService.findAllByManufacturingPlantNames(
+            processNames,
+          );
+      }
+    } else {
+      user.zones = [];
+      user.processes = [];
     }
 
-    user.name = name;
-    user.email = email;
+    if (name !== undefined) user.name = name;
+    if (email !== undefined) user.email = email;
     if (password) {
       user.password = await argon2.hash(password);
       // Contraseña nueva: se cierran las sesiones abiertas de ese usuario.
       user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     }
-    user.role = rule;
-    user.zones = zones;
-    user.processes = processes;
+    user.role = nextRole;
     user.manufacturingPlants = manufacturingPlants;
     // Opcional: una UI anterior no la manda y se conserva la actual.
     if (plantNotifications !== undefined)
       user.plantNotifications = plantNotifications;
 
-    return this.userRepository.save({ ...user });
+    const saved = await this.userRepository.save({ ...user });
+    const response = Object.assign(new User(), saved);
+    // `save()` devuelve el objeto con `password` asignado; nunca exponer el hash.
+    delete response.password;
+    return response;
   }
 
   /**
@@ -683,6 +736,38 @@ export class UsersService {
     }
 
     return plants;
+  }
+
+  /**
+   * Valida que cada asignación calificada ("Planta - Nombre") pertenezca a las
+   * plantas válidas del usuario y, en petición HTTP, también a las del
+   * administrador en sesión. Evita asignar zonas o procesos de otra planta.
+   */
+  private assertQualifiedAssignmentsInPlants(
+    qualifiedNames: string[],
+    targetPlants: ManufacturingPlant[],
+    label: string,
+  ): void {
+    if (!qualifiedNames.length) return;
+
+    const targetNames = new Set(targetPlants.map((plant) => plant.name));
+    const actor = this.requestContext.currentUserOrNull;
+    const actorNames = actor
+      ? new Set((actor.manufacturingPlants ?? []).map((plant) => plant.name))
+      : null;
+
+    for (const qualified of qualifiedNames) {
+      const separator = qualified.indexOf(' - ');
+      const plantName = separator > 0 ? qualified.slice(0, separator) : '';
+      if (
+        !targetNames.has(plantName) ||
+        (actorNames && !actorNames.has(plantName))
+      ) {
+        throw new NotFoundException(
+          `${label} no pertenece a las plantas asignadas`,
+        );
+      }
+    }
   }
 
   async remove(id: number): Promise<User> {

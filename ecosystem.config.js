@@ -24,7 +24,7 @@ export const apps = [
     listen_timeout: 30000, // Sin aviso en 30 s: el reload falla sin apagar la otra
     kill_timeout: 10000, // Tiempo para terminar las peticiones en curso al apagar
     watch: false, // Desactiva watch en producción
-    max_memory_restart: '5G', // Reinicia si excede 5GB de RAM
+    max_memory_restart: '1500M', // Reinicia si excede 1.5 GB de RAM por instancia
     env: {
       NODE_ENV: 'production', // Variables de entorno para producción
       PORT: 4000,

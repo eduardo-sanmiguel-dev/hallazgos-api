@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
   UseGuards,
@@ -35,22 +36,22 @@ export class GembaWalkZonesController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.gembaWalkZonesService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.gembaWalkZonesService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateGembaWalkZoneDto: UpdateGembaWalkZoneDto,
   ) {
-    return this.gembaWalkZonesService.update(+id, updateGembaWalkZoneDto);
+    return this.gembaWalkZonesService.update(id, updateGembaWalkZoneDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.gembaWalkZonesService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.gembaWalkZonesService.remove(id);
   }
 }

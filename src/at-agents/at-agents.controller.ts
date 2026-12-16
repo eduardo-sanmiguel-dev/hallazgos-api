@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
 } from '@nestjs/common';
 
@@ -29,19 +30,19 @@ export class AtAgentsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.atAgentsService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.atAgentsService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
-  update(@Param('id') id: string, @Body() updateAtAgentDto: UpdateAtAgentDto) {
-    return this.atAgentsService.update(+id, updateAtAgentDto);
+  update(@Param('id', ParseIntPipe) id: number, @Body() updateAtAgentDto: UpdateAtAgentDto) {
+    return this.atAgentsService.update(id, updateAtAgentDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.atAgentsService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.atAgentsService.remove(id);
   }
 }

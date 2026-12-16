@@ -109,11 +109,7 @@ export class GembaWalksService {
   }
 
   private assertUserPlant(manufacturingPlantId: number) {
-    if (
-      !this.requestContext.manufacturingPlantIds.includes(manufacturingPlantId)
-    ) {
-      throw new ForbiddenException('No tienes acceso a la planta seleccionada');
-    }
+    this.requestContext.assertManufacturingPlant(manufacturingPlantId);
   }
 
   // Rango [inicio, fin) del día actual en la zona horaria de la planta.

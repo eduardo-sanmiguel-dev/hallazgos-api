@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
 } from '@nestjs/common';
 
@@ -29,22 +30,22 @@ export class TypesOfEventsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.typesOfEventsService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.typesOfEventsService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateTypesOfEventDto: UpdateTypesOfEventDto,
   ) {
-    return this.typesOfEventsService.update(+id, updateTypesOfEventDto);
+    return this.typesOfEventsService.update(id, updateTypesOfEventDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.typesOfEventsService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.typesOfEventsService.remove(id);
   }
 }

@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
 } from '@nestjs/common';
@@ -45,27 +46,27 @@ export class SecondaryTypesController {
   }
 
   @Get('by/manufacturing-plant/:id')
-  findAllByManufacturingPlant(@Param('id') id: string) {
-    return this.secondaryTypesService.findAllByManufacturingPlant(+id);
+  findAllByManufacturingPlant(@Param('id', ParseIntPipe) id: number) {
+    return this.secondaryTypesService.findAllByManufacturingPlant(id);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.secondaryTypesService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.secondaryTypesService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateSecondaryTypeDto: UpdateSecondaryTypeDto,
   ) {
-    return this.secondaryTypesService.update(+id, updateSecondaryTypeDto);
+    return this.secondaryTypesService.update(id, updateSecondaryTypeDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.secondaryTypesService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.secondaryTypesService.remove(id);
   }
 }

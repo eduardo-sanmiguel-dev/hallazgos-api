@@ -148,6 +148,16 @@ describe('CiaelsService', () => {
     ciaels.findOne.mockImplementation(
       async ({ where }) => ({ ...(where as object) }) as never,
     );
+    Object.assign(ciaels, {
+      manager: {
+        transaction: jest.fn(
+          async (work: (managerTx: unknown) => Promise<unknown>) =>
+            work({
+              getRepository: (entity: new () => ObjectLiteral) => repo(entity),
+            }),
+        ),
+      },
+    });
   });
 
   const create = (body: object = dto) =>
@@ -254,6 +264,19 @@ describe('CiaelsService', () => {
       expect(ciaels.save.mock.calls[0][0]).toMatchObject({
         machine: { id: 70, name: 'Prensa' },
       });
+    });
+
+    it('si falla un catálogo posterior no crea la máquina nueva (sin huérfanos)', async () => {
+      const { machineId: _omit, ...withName } = dto;
+      repo(AssociatedTask).findOne.mockResolvedValue(null);
+
+      await expect(
+        create({ ...withName, machineName: 'Prensa' }),
+      ).rejects.toThrow(
+        new NotFoundException('Tarea asociada #14 no encontrada'),
+      );
+      expect(repo(Machine).save).not.toHaveBeenCalled();
+      expect(ciaels.save).not.toHaveBeenCalled();
     });
 
     it('el líder de área debe existir', async () => {
@@ -428,18 +451,6 @@ describe('CiaelsService', () => {
         new NotFoundException('Registro CIAEL #5 no encontrado'),
       );
     });
-  });
-
-  it('update, remove y seed son stubs sin acceso a datos', async () => {
-    expect(service.update(5, { description: 'x' } as never)).toEqual({
-      id: 5,
-      updateCiaelDto: { description: 'x' },
-    });
-    expect(service.remove(5)).toContain('#5');
-    await expect(service.seed()).resolves.toEqual({
-      message: 'Se llamó al método seed',
-    });
-    expect(ciaels.save).not.toHaveBeenCalled();
   });
 
   it('getPlantMx busca la planta de Tepotzotlán', async () => {

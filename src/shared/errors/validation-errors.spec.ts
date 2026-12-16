@@ -75,7 +75,7 @@ describe('Traductor de validaciones', () => {
     const body = await validationBody(CreateUserDto, {
       name: 'Ana',
       email: 'ana@hada.com',
-      password: 'secreta',
+      password: 'clave-secreta',
       rule: 'General',
       manufacturingPlantNames: [],
     });
@@ -250,10 +250,30 @@ describe('Traductor de validaciones', () => {
     it('sin objeto validado ni nombre de campo usa la regla y la ruta tal cual', () => {
       const error = factory()([
         { property: '0', constraints: { isDefined: 'falta' }, children: [] },
+        {
+          property: 'timeZone',
+          constraints: { isTimeZone: 'tz' },
+          children: [],
+        },
+        {
+          property: 'equipments',
+          constraints: { arrayUnique: 'dup' },
+          children: [],
+        },
+        {
+          property: 'custom',
+          constraints: { customRule: 'x' },
+          children: [],
+        },
       ]);
 
       expect(error.getResponse()).toMatchObject({
-        errors: { '0': 'Dato obligatorio.' },
+        errors: {
+          '0': 'Dato obligatorio.',
+          timeZone: 'Zona horaria no válida.',
+          equipments: 'No se permiten elementos repetidos.',
+          custom: 'Dato no válido.',
+        },
       });
     });
   });

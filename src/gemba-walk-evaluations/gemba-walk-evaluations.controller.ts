@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
   UseGuards,
@@ -47,25 +48,25 @@ export class GembaWalkEvaluationsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.gembaWalkEvaluationsService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.gembaWalkEvaluationsService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateGembaWalkEvaluationDto: UpdateGembaWalkEvaluationDto,
   ) {
     return this.gembaWalkEvaluationsService.update(
-      +id,
+      id,
       updateGembaWalkEvaluationDto,
     );
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.gembaWalkEvaluationsService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.gembaWalkEvaluationsService.remove(id);
   }
 }

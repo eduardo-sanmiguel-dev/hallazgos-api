@@ -7,12 +7,14 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import { EppAccessGuard } from '../shared/guards/epp-access.guard.js';
+import { Idempotent } from '../idempotency/idempotency.interceptor.js';
 
 import XlsxPopulate from 'xlsx-populate';
 import { traced } from '../shared/tracing/traced.js';
@@ -49,6 +51,7 @@ export class ExtinguisherInspectionsController {
 
   @Post()
   @UseGuards(EppAccessGuard)
+  @Idempotent()
   create(
     @Body() createExtinguisherInspectionDto: CreateExtinguisherInspectionDto,
   ) {
@@ -68,8 +71,8 @@ export class ExtinguisherInspectionsController {
   }
 
   @Get('download/file/:id')
-  async downloadFile(@Param('id') id: string, @Res() res: Response) {
-    const inspection = await this.extinguisherInspectionsService.findOne(+id);
+  async downloadFile(@Param('id', ParseIntPipe) id: number, @Res() res: Response) {
+    const inspection = await this.extinguisherInspectionsService.findOne(id);
     // Span propio: armar el Excel era tiempo sin explicar en la traza.
     const fileBuffer = await traced(
       'excel.build',
@@ -452,25 +455,25 @@ export class ExtinguisherInspectionsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.extinguisherInspectionsService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.extinguisherInspectionsService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(EppAccessGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateExtinguisherInspectionDto: UpdateExtinguisherInspectionDto,
   ) {
     return this.extinguisherInspectionsService.update(
-      +id,
+      id,
       updateExtinguisherInspectionDto,
     );
   }
 
   @Delete(':id')
   @UseGuards(EppAccessGuard)
-  remove(@Param('id') id: string) {
-    return this.extinguisherInspectionsService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.extinguisherInspectionsService.remove(id);
   }
 }

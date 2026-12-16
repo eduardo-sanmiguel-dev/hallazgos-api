@@ -115,7 +115,7 @@ describe('GET /extinguisher-inspections/download/file/:id (Excel)', () => {
     } as never);
 
     const res = { setHeader: jest.fn(), send: jest.fn() };
-    await controller.downloadFile('30', res as never);
+    await controller.downloadFile(30, res as never);
 
     const workbook = await XlsxPopulate.fromDataAsync(
       res.send.mock.calls[0][0],
@@ -290,7 +290,7 @@ describe('GET /extinguisher-inspections/download/file/:id (Excel)', () => {
     service.findOne.mockRejectedValue(new NotFoundException());
 
     await expect(
-      controller.downloadFile('31', {
+      controller.downloadFile(31, {
         setHeader: jest.fn(),
         send: jest.fn(),
       } as never),

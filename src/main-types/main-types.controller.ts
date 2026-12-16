@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
 } from '@nestjs/common';
@@ -42,22 +43,22 @@ export class MainTypesController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.mainTypesService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.mainTypesService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateMainTypeDto: UpdateMainTypeDto,
   ) {
-    return this.mainTypesService.update(+id, updateMainTypeDto);
+    return this.mainTypesService.update(id, updateMainTypeDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.mainTypesService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.mainTypesService.remove(id);
   }
 }

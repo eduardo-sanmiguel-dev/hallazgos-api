@@ -16,7 +16,6 @@ import {
   type FindOptionsWhere,
   In,
   IsNull,
-  Raw,
   Repository,
 } from 'typeorm';
 import type {
@@ -53,7 +52,6 @@ import {
   CreateEvidenceDto,
   QueryEvidenceDto,
   ReassignResponsiblesDto,
-  UpdateEvidenceDto,
 } from './dto/index.js';
 import {
   staticImagePath,
@@ -70,7 +68,6 @@ import {
   toWallClock,
   wallClockToExcelSerial,
   scopePlantIds,
-  findPaginated,
 } from '../shared/utils/index.js';
 import { MainType } from '../main-types/entities/main-type.entity.js';
 import { SecondaryType } from '../secondary-types/entities/secondary-type.entity.js';
@@ -88,6 +85,14 @@ import {
   EVIDENCE_DEFAULT_SORT,
   EVIDENCE_SORT_COLUMNS,
 } from './dto/query.evidence.dto.js';
+import {
+  buildCreatedAtRanges,
+  buildCreatedAtRawFilter,
+  loadEvidencePage,
+  parseCsvPositiveInts,
+  parseCsvStrings,
+  type ParsedEvidenceFilters,
+} from './evidence-page.loader.js';
 
 const MISSING_EVIDENCE_MESSAGE =
   'Debe capturar o adjuntar una imagen como evidencia del hallazgo';
@@ -270,134 +275,6 @@ export class EvidencesService {
     private readonly pdfRenderer: PdfRendererService,
   ) {}
 
-  /**
-   * Filtro de días (DD/MM/YYYY) sobre createdAt en la zona horaria de cada
-   * planta: una lista puede mezclar plantas de zonas distintas y "el 3 de
-   * marzo" empieza a las 00:00 de cada una.
-   */
-  private buildCreatedAtFilter(startDate?: string, endDate?: string) {
-    if (!startDate && !endDate) return undefined;
-
-    const toDay = (value: string, label: string) =>
-      parseDayBoundary(value, label, 'UTC').toISOString().slice(0, 10);
-    const createdFrom = startDate
-      ? toDay(startDate, 'La fecha de inicio')
-      : undefined;
-    const createdTo = endDate ? toDay(endDate, 'La fecha de fin') : undefined;
-
-    if (createdFrom && createdTo && createdFrom > createdTo) {
-      throw new BadRequestException(
-        'La fecha de inicio no puede ser mayor a la fecha de fin',
-      );
-    }
-
-    return Raw(
-      (column) => {
-        const alias = column
-          .slice(0, column.lastIndexOf('.'))
-          .replace(/"/g, '');
-        const plantZone = `(SELECT mp."timeZone" FROM manufacturing_plant mp WHERE mp.id = "${alias}"."manufacturingPlantId")`;
-        return [
-          createdFrom &&
-            `${column} >= CAST(:createdFrom AS date)::timestamp AT TIME ZONE ${plantZone}`,
-          createdTo &&
-            `${column} < (CAST(:createdTo AS date) + 1)::timestamp AT TIME ZONE ${plantZone}`,
-        ]
-          .filter(Boolean)
-          .join(' AND ');
-      },
-      { createdFrom, createdTo },
-    );
-  }
-
-  private parseMainTypeIds(mainTypeIds?: string): number[] {
-    if (!mainTypeIds) {
-      return [];
-    }
-
-    return mainTypeIds
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => Number.isInteger(id) && id > 0);
-  }
-
-  private parseEvidenceIds(ids?: string): number[] {
-    if (!ids) {
-      return [];
-    }
-
-    return ids
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => Number.isInteger(id) && id > 0);
-  }
-
-  private parseSecondaryTypeIds(secondaryTypeIds?: string): number[] {
-    if (!secondaryTypeIds) {
-      return [];
-    }
-
-    return secondaryTypeIds
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => Number.isInteger(id) && id > 0);
-  }
-
-  private parseProcessIds(processIds?: string): number[] {
-    if (!processIds) {
-      return [];
-    }
-
-    return processIds
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => Number.isInteger(id) && id > 0);
-  }
-
-  private parseZoneIds(zoneIds?: string): number[] {
-    if (!zoneIds) {
-      return [];
-    }
-
-    return zoneIds
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => Number.isInteger(id) && id > 0);
-  }
-
-  private parseAreaIds(areaIds?: string): number[] {
-    if (!areaIds) {
-      return [];
-    }
-
-    return areaIds
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => Number.isInteger(id) && id > 0);
-  }
-
-  private parseStatuses(statuses?: string): string[] {
-    if (!statuses) {
-      return [];
-    }
-
-    return statuses
-      .split(',')
-      .map((status) => status.trim())
-      .filter((status) => status.length > 0);
-  }
-
-  private parseResponsibleIds(responsibleIds?: string): number[] {
-    if (!responsibleIds) {
-      return [];
-    }
-
-    return responsibleIds
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => Number.isInteger(id) && id > 0);
-  }
-
   private transactionalMail<T>(
     work: (repository: Repository<Evidence>) => Promise<T>,
   ): Promise<T> {
@@ -423,11 +300,18 @@ export class EvidencesService {
   }
 
   create(dto: CreateEvidenceDto, file: Express.Multer.File | undefined) {
-    return this.withImageVariant(
-      file,
-      this.transactionalMail((repository) =>
-        this.createWithMail(dto, file, repository),
-      ),
+    return this.withImageVariant(file, this.createEvidence(dto, file));
+  }
+
+  private async createEvidence(
+    dto: CreateEvidenceDto,
+    file: Express.Multer.File | undefined,
+  ) {
+    // Lecturas previas de catálogos/entidades fuera de la transacción para no
+    // retener una conexión del pool ociosa durante ~8 consultas.
+    const prepared = await this.prepareEvidenceCreation(dto, file);
+    return this.transactionalMail((repository) =>
+      this.createWithMail(prepared, repository),
     );
   }
   saveSolution(
@@ -461,18 +345,12 @@ export class EvidencesService {
     );
   }
 
-  private async createWithMail(
+  private async prepareEvidenceCreation(
     createEvidenceDto: CreateEvidenceDto,
-    file: Express.Multer.File,
-    repository: Repository<Evidence>,
+    file: Express.Multer.File | undefined,
   ) {
     const userId = this.requestContext.userId;
-
-    let imgEvidence = '';
-
-    if (file) {
-      imgEvidence = file.filename;
-    }
+    const imgEvidence = file ? file.filename : '';
 
     const {
       manufacturingPlantId,
@@ -509,10 +387,25 @@ export class EvidencesService {
     }
 
     const secondaryType = await this.secondaryTypesService.findOne(type);
+    if (secondaryType.mainType.id !== mainType.id) {
+      throw new BadRequestException(
+        'El tipo seleccionado no pertenece a la clasificación indicada',
+      );
+    }
 
     const zoneRow = await this.zonesService.findOne(zone);
+    if (zoneRow.manufacturingPlant.id !== manufacturingPlant.id) {
+      throw new BadRequestException(
+        'La zona seleccionada no pertenece a la planta indicada',
+      );
+    }
 
     const processRow = await this.processesService.findOne(process);
+    if (processRow.manufacturingPlant.id !== manufacturingPlant.id) {
+      throw new BadRequestException(
+        'El proceso seleccionado no pertenece a la planta indicada',
+      );
+    }
 
     const user = await this.usersService.findOne(userId);
 
@@ -533,6 +426,39 @@ export class EvidencesService {
       supervisorId: supervisor,
     });
 
+    return {
+      imgEvidence,
+      manufacturingPlant,
+      mainType,
+      secondaryType,
+      zoneRow,
+      processRow,
+      user,
+      supervisors,
+      responsibles,
+      description: description || '',
+      priorityDays: priorityDays || null,
+    };
+  }
+
+  private async createWithMail(
+    prepared: Awaited<ReturnType<EvidencesService['prepareEvidenceCreation']>>,
+    repository: Repository<Evidence>,
+  ) {
+    const {
+      imgEvidence,
+      manufacturingPlant,
+      mainType,
+      secondaryType,
+      zoneRow,
+      processRow,
+      user,
+      supervisors,
+      responsibles,
+      description,
+      priorityDays,
+    } = prepared;
+
     const evidenceCurrent = await repository.save(
       repository.create({
         imgEvidence,
@@ -545,8 +471,8 @@ export class EvidencesService {
         supervisors,
         responsibles,
         status: STATUS_OPEN,
-        description: description || '',
-        priorityDays: priorityDays || null,
+        description,
+        priorityDays,
       }),
     );
 
@@ -981,7 +907,7 @@ export class EvidencesService {
     const rows: Array<{ field: string; values: string[] }> = [
       {
         field: 'ID(s)',
-        values: withSingle(this.parseEvidenceIds(ids), id && Number(id)).map(
+        values: withSingle(parseCsvPositiveInts(ids), id && Number(id)).map(
           String,
         ),
       },
@@ -991,7 +917,7 @@ export class EvidencesService {
         values: await namesByIds(
           MainType,
           withSingle(
-            this.parseMainTypeIds(mainTypeIds),
+            parseCsvPositiveInts(mainTypeIds),
             mainTypeId && Number(mainTypeId),
           ),
         ),
@@ -1001,7 +927,7 @@ export class EvidencesService {
         values: await namesByIds(
           SecondaryType,
           withSingle(
-            this.parseSecondaryTypeIds(secondaryTypeIds),
+            parseCsvPositiveInts(secondaryTypeIds),
             secondaryType && Number(secondaryType),
           ),
         ),
@@ -1011,7 +937,7 @@ export class EvidencesService {
         values: [
           ...(await namesByIds(
             Area,
-            withSingle(this.parseAreaIds(areaIds), area && Number(area)),
+            withSingle(parseCsvPositiveInts(areaIds), area && Number(area)),
             inOwnPlant,
           )),
           ...(withoutArea === 'true' ? ['Sin zona'] : []),
@@ -1021,7 +947,7 @@ export class EvidencesService {
         field: 'Lugar',
         values: await namesByIds(
           Zone,
-          withSingle(this.parseZoneIds(zoneIds), zone && Number(zone)),
+          withSingle(parseCsvPositiveInts(zoneIds), zone && Number(zone)),
           inOwnPlant,
         ),
       },
@@ -1030,7 +956,7 @@ export class EvidencesService {
         values: await namesByIds(
           User,
           withSingle(
-            this.parseResponsibleIds(responsibleIds),
+            parseCsvPositiveInts(responsibleIds),
             responsible && Number(responsible),
           ),
           { manufacturingPlants: { id: In(ownPlantIds) } },
@@ -1038,7 +964,7 @@ export class EvidencesService {
       },
       {
         field: 'Estatus',
-        values: withSingle(this.parseStatuses(statuses), status),
+        values: withSingle(parseCsvStrings(statuses), status),
       },
       { field: 'Fecha inicio', values: startDate ? [startDate] : [] },
       { field: 'Fecha fin', values: endDate ? [endDate] : [] },
@@ -1047,7 +973,7 @@ export class EvidencesService {
     // La pantalla no tiene filtro de proceso, pero el endpoint sí lo aplica:
     // si llega, se documenta al final para no ocultar un filtro aplicado.
     const processFilterIds = withSingle(
-      this.parseProcessIds(processIds),
+      parseCsvPositiveInts(processIds),
       processId && Number(processId),
     );
 
@@ -1415,9 +1341,9 @@ export class EvidencesService {
     res.end(pdf);
   }
 
-  private buildFindOptions(
+  private parseFilters(
     queryEvidenceDto: QueryEvidenceDto,
-  ): FindManyOptions<Evidence> | null {
+  ): ParsedEvidenceFilters | null {
     const { manufacturingPlants } = this.requestContext.user;
 
     const {
@@ -1443,75 +1369,16 @@ export class EvidencesService {
       endDate,
     } = queryEvidenceDto;
 
-    const scopedEvidenceIds = this.parseEvidenceIds(ids);
+    const unique = <T>(list: T[], single?: T) =>
+      Array.from(new Set(single ? [...list, single] : list));
 
-    if (id) {
-      scopedEvidenceIds.push(id);
-    }
-
-    const uniqueEvidenceIds = Array.from(new Set(scopedEvidenceIds));
-
-    const scopedMainTypeIds = this.parseMainTypeIds(mainTypeIds);
-
-    if (mainTypeId) {
-      scopedMainTypeIds.push(mainTypeId);
-    }
-
-    const uniqueMainTypeIds = Array.from(new Set(scopedMainTypeIds));
-
-    const scopedSecondaryTypeIds = this.parseSecondaryTypeIds(secondaryTypeIds);
-
-    if (secondaryType) {
-      scopedSecondaryTypeIds.push(secondaryType);
-    }
-
-    const uniqueSecondaryTypeIds = Array.from(new Set(scopedSecondaryTypeIds));
-
-    const scopedAreaIds = this.parseAreaIds(areaIds);
-
-    if (area) {
-      scopedAreaIds.push(area);
-    }
-
-    const uniqueAreaIds = Array.from(new Set(scopedAreaIds));
+    const areaFilterIds = unique(parseCsvPositiveInts(areaIds), area);
     const onlyWithoutArea = withoutArea === 'true';
 
     // "Sin zona" y zonas a la vez: ningún hallazgo cumple ambas cosas.
-    if (onlyWithoutArea && uniqueAreaIds.length > 0) {
+    if (onlyWithoutArea && areaFilterIds.length > 0) {
       return null;
     }
-
-    const scopedZoneIds = this.parseZoneIds(zoneIds);
-
-    if (zone) {
-      scopedZoneIds.push(zone);
-    }
-
-    const uniqueZoneIds = Array.from(new Set(scopedZoneIds));
-
-    const scopedProcessIds = this.parseProcessIds(processIds);
-
-    if (process) {
-      scopedProcessIds.push(process);
-    }
-
-    const uniqueProcessIds = Array.from(new Set(scopedProcessIds));
-
-    const scopedResponsibleIds = this.parseResponsibleIds(responsibleIds);
-
-    if (responsible) {
-      scopedResponsibleIds.push(responsible);
-    }
-
-    const uniqueResponsibleIds = Array.from(new Set(scopedResponsibleIds));
-
-    const scopedStatuses = this.parseStatuses(statuses);
-
-    if (status) {
-      scopedStatuses.push(status);
-    }
-
-    const uniqueStatuses = Array.from(new Set(scopedStatuses));
 
     const manufacturingPlantsIds = scopePlantIds(
       manufacturingPlants,
@@ -1523,40 +1390,71 @@ export class EvidencesService {
       return null;
     }
 
-    const createdAtFilter = this.buildCreatedAtFilter(startDate, endDate);
+    const scopedPlants = manufacturingPlants.filter((plant) =>
+      manufacturingPlantsIds.includes(Number(plant.id)),
+    );
+
+    return {
+      evidenceIds: unique(parseCsvPositiveInts(ids), id),
+      manufacturingPlantsIds,
+      mainTypeIds: unique(parseCsvPositiveInts(mainTypeIds), mainTypeId),
+      secondaryTypeIds: unique(
+        parseCsvPositiveInts(secondaryTypeIds),
+        secondaryType,
+      ),
+      areaIds: areaFilterIds,
+      onlyWithoutArea,
+      zoneIds: unique(parseCsvPositiveInts(zoneIds), zone),
+      processIds: unique(parseCsvPositiveInts(processIds), process),
+      responsibleIds: unique(parseCsvPositiveInts(responsibleIds), responsible),
+      statuses: unique(parseCsvStrings(statuses), status),
+      createdAtRanges: buildCreatedAtRanges(startDate, endDate, scopedPlants),
+    };
+  }
+
+  private buildFindOptions(
+    queryEvidenceDto: QueryEvidenceDto,
+    parsed?: ParsedEvidenceFilters | null,
+  ): FindManyOptions<Evidence> | null {
+    const filters =
+      parsed !== undefined ? parsed : this.parseFilters(queryEvidenceDto);
+    if (!filters) return null;
+
+    const createdAtFilter = buildCreatedAtRawFilter(filters.createdAtRanges);
     const scopedZoneFilter = {
-      ...(uniqueZoneIds.length > 0 && { id: In(uniqueZoneIds) }),
-      ...(uniqueAreaIds.length > 0 && { area: { id: In(uniqueAreaIds) } }),
+      ...(filters.zoneIds.length > 0 && { id: In(filters.zoneIds) }),
+      ...(filters.areaIds.length > 0 && {
+        area: { id: In(filters.areaIds) },
+      }),
       // Como "Sin zona" del dashboard (LEFT JOIN): lugar sin zona.
-      ...(onlyWithoutArea && { area: IsNull() }),
+      ...(filters.onlyWithoutArea && { area: IsNull() }),
     };
 
     const where: FindOptionsWhere<Evidence> = {
-      //isActive: true,
-      ...(uniqueEvidenceIds.length > 0 && { id: In(uniqueEvidenceIds) }),
+      ...(filters.evidenceIds.length > 0 && { id: In(filters.evidenceIds) }),
       manufacturingPlant: {
-        id: In(manufacturingPlantsIds),
+        id: In(filters.manufacturingPlantsIds),
         isActive: true,
       },
-      ...(uniqueMainTypeIds.length > 0 && {
-        mainType: { id: In(uniqueMainTypeIds) },
+      ...(filters.mainTypeIds.length > 0 && {
+        mainType: { id: In(filters.mainTypeIds) },
       }),
-      ...(uniqueSecondaryTypeIds.length > 0 && {
-        secondaryType: { id: In(uniqueSecondaryTypeIds) },
+      ...(filters.secondaryTypeIds.length > 0 && {
+        secondaryType: { id: In(filters.secondaryTypeIds) },
       }),
       ...(Object.keys(scopedZoneFilter).length > 0 && {
         zone: scopedZoneFilter,
       }),
-      ...(uniqueProcessIds.length > 0 && {
-        process: { id: In(uniqueProcessIds) },
+      ...(filters.processIds.length > 0 && {
+        process: { id: In(filters.processIds) },
       }),
-      ...(uniqueStatuses.length > 0 && { status: In(uniqueStatuses) }),
+      ...(filters.statuses.length > 0 && { status: In(filters.statuses) }),
       ...(createdAtFilter && { createdAt: createdAtFilter }),
     };
 
-    const options: FindManyOptions<Evidence> = {
-      where: uniqueResponsibleIds.length
-        ? responsibleOrSupervisorWhere(where, uniqueResponsibleIds)
+    return {
+      where: filters.responsibleIds.length
+        ? responsibleOrSupervisorWhere(where, filters.responsibleIds)
         : where,
       relations: this.relations,
       order: buildFindOrder(
@@ -1565,8 +1463,6 @@ export class EvidencesService {
         EVIDENCE_DEFAULT_SORT,
       ),
     };
-
-    return options;
   }
 
   /**
@@ -1590,7 +1486,7 @@ export class EvidencesService {
     if (!authorized.length) return [];
 
     // Al filtrar por responsables, la columna muestra solo esos (como la lista).
-    const responsibleIds = this.parseResponsibleIds(
+    const responsibleIds = parseCsvPositiveInts(
       queryEvidenceDto.responsibleIds,
     );
     if (queryEvidenceDto.responsible)
@@ -1664,65 +1560,22 @@ export class EvidencesService {
   async findAll(queryEvidenceDto: QueryEvidenceDto) {
     const { page, limit } = queryEvidenceDto;
     const paginated = !!page && !!limit;
-    const options = this.buildFindOptions(queryEvidenceDto);
-    if (!options) return paginated ? { data: [], count: 0 } : [];
+    const filters = this.parseFilters(queryEvidenceDto);
+    if (!filters) return paginated ? { data: [], count: 0 } : [];
+    const options = this.buildFindOptions(queryEvidenceDto, filters);
 
     // Con página y límite, la lista de hallazgos ({ data, count }); sin
     // ellos, todos (descarga en PDF).
     return paginated
-      ? this.findPage(options, page, limit)
+      ? loadEvidencePage(
+          this.evidenceRepository,
+          filters,
+          queryEvidenceDto,
+          options.where,
+          page,
+          limit,
+        )
       : this.evidenceRepository.find(options);
-  }
-
-  /**
-   * Página de la lista de hallazgos, en consultas livianas:
-   * - el total se cuenta solo con los filtros: con las 13 relaciones unía 18
-   *   tablas (~27 mil filas para ~3.5 mil hallazgos, ~31 ms en producción);
-   * - las colecciones (supervisores, responsables, comentarios) se cargan
-   *   aparte, una consulta por colección para toda la página: en el mismo
-   *   JOIN eran supervisores × responsables × comentarios filas por hallazgo
-   *   (~51 ms de promedio y picos de ~590 ms en producción).
-   */
-  private async findPage(
-    options: FindManyOptions<Evidence>,
-    page: number,
-    limit: number,
-  ) {
-    const result = await findPaginated(
-      this.evidenceRepository,
-      {
-        ...options,
-        relations: this.relations.filter(
-          (relation) => !EVIDENCE_COLLECTIONS.includes(relation as never),
-        ),
-      },
-      page,
-      limit,
-      { countWithoutRelations: true },
-    );
-    const ids = result.data.map(({ id }) => id);
-    if (!ids.length) return result;
-
-    // Con filtro de responsables, la columna muestra solo esos (antes los
-    // recortaba el mismo JOIN filtrado; igual que el Excel).
-    const [{ responsibles }] = [
-      options.where,
-    ].flat() as FindOptionsWhere<Evidence>[];
-    // Una tras otra, como findOne.
-    for (const relation of EVIDENCE_COLLECTIONS) {
-      const rows = await this.evidenceRepository.find({
-        where: {
-          id: In(ids),
-          ...(relation === 'responsibles' && responsibles && { responsibles }),
-        },
-        relations: [relation],
-        order: { [relation]: { id: 'ASC' } },
-      });
-      const byId = new Map(rows.map((row) => [row.id, row[relation]]));
-      for (const evidence of result.data)
-        Object.assign(evidence, { [relation]: byId.get(evidence.id) ?? [] });
-    }
-    return result;
   }
 
   /**
@@ -1763,10 +1616,6 @@ export class EvidencesService {
     return evidence;
   }
 
-  update(id: number, updateEvidenceDto: UpdateEvidenceDto) {
-    return { id, updateEvidenceDto };
-  }
-
   private async reassignWithMail(
     id: number,
     reassignResponsiblesDto: ReassignResponsiblesDto,
@@ -1799,11 +1648,7 @@ export class EvidencesService {
     let nextResponsibles: User[] = [];
 
     if (responsibleIds.length > 0) {
-      nextResponsibles = await Promise.all(
-        responsibleIds.map((responsibleId) =>
-          this.usersService.findOne(responsibleId),
-        ),
-      );
+      nextResponsibles = await this.usersService.findManyByIds(responsibleIds);
 
       const invalidResponsibleIds = nextResponsibles
         .filter(

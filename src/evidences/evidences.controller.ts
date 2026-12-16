@@ -5,6 +5,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   UseInterceptors,
   UploadedFile,
@@ -26,7 +27,7 @@ import {
   CreateEvidenceDto,
   QueryEvidenceDto,
   ReassignResponsiblesDto,
-  UpdateEvidenceDto,
+  SaveSolutionDto,
 } from './dto/index.js';
 import { withDefaultPage } from '../shared/dto/pagination.decorators.js';
 import { TracedFileInterceptor } from '../shared/interceptors/traced-file.interceptor.js';
@@ -61,10 +62,14 @@ export class EvidencesController {
   saveSolution(
     @UploadedFile(ImageFileValidationPipe)
     file: Express.Multer.File | undefined,
-    @Param('id') id: string,
-    @Body('descriptionSolution') descriptionSolution: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() saveSolutionDto: SaveSolutionDto,
   ) {
-    return this.evidencesService.saveSolution(+id, file, descriptionSolution);
+    return this.evidencesService.saveSolution(
+      id,
+      file,
+      saveSolutionDto.descriptionSolution ?? '',
+    );
   }
 
   @Post('/process/:id')
@@ -73,15 +78,18 @@ export class EvidencesController {
   saveProcessStart(
     @UploadedFile(ImageFileValidationPipe)
     file: Express.Multer.File | undefined,
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
   ) {
-    return this.evidencesService.saveProcessStart(+id, file);
+    return this.evidencesService.saveProcessStart(id, file);
   }
 
   @Post('/add/comment/:id')
   @Idempotent()
-  addComment(@Param('id') id: string, @Body() comment: CommentEvidenceDto) {
-    return this.evidencesService.addComment(+id, comment);
+  addComment(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() comment: CommentEvidenceDto,
+  ) {
+    return this.evidencesService.addComment(id, comment);
   }
 
   // Lista de hallazgos con filtros; con page y limit responde
@@ -104,8 +112,8 @@ export class EvidencesController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.evidencesService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.evidencesService.findOne(id);
   }
 
   @Get('download/:type')
@@ -117,29 +125,21 @@ export class EvidencesController {
     return this.evidencesService.downloadFile(type, queryEvidenceDto, res);
   }
 
-  @Patch(':id')
-  update(
-    @Param('id') id: string,
-    @Body() updateEvidenceDto: UpdateEvidenceDto,
-  ) {
-    return this.evidencesService.update(+id, updateEvidenceDto);
-  }
-
   @Patch('reassign/:id')
   @Idempotent()
   reassignResponsibles(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() reassignResponsiblesDto: ReassignResponsiblesDto,
   ) {
     return this.evidencesService.reassignResponsibles(
-      +id,
+      id,
       reassignResponsiblesDto,
     );
   }
 
   @Delete(':id')
   @Idempotent()
-  remove(@Param('id') id: string) {
-    return this.evidencesService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.evidencesService.remove(id);
   }
 }

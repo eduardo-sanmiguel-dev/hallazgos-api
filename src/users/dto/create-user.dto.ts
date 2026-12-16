@@ -1,13 +1,23 @@
+import {
+  ROLE_ADMINISTRADOR,
+  ROLE_GENERAL,
+  ROLE_SUPERVISOR,
+} from '../../shared/constants/index.js';
 import { parseStringArrayQueryByKey } from '../../shared/utils/index.js';
 import { Transform } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsEmail,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
+  MinLength,
 } from 'class-validator';
+
+const VALID_ROLES = [ROLE_ADMINISTRADOR, ROLE_SUPERVISOR, ROLE_GENERAL];
 
 export class CreateUserDto {
   @IsNotEmpty()
@@ -15,15 +25,17 @@ export class CreateUserDto {
   name: string;
 
   @IsNotEmpty()
-  @IsString()
+  @IsEmail()
   email: string;
 
   @IsNotEmpty()
   @IsString()
+  @MinLength(8)
   password: string;
 
   @IsNotEmpty()
   @IsString()
+  @IsIn(VALID_ROLES)
   rule: string;
 
   @IsNotEmpty()

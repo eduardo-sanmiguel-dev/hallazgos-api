@@ -452,10 +452,4 @@ describe('EmployeesService', () => {
 
     expect(employees.save).toHaveBeenCalledWith({ id: 7, isActive: false });
   });
-
-  it('seed solo responde el mensaje de carga', async () => {
-    await expect(service.seed()).resolves.toEqual({
-      message: 'Carga inicial de colaboradores completada.',
-    });
-  });
 });

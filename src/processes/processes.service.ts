@@ -53,17 +53,31 @@ export class ProcessesService {
     const { name, manufacturingPlantId, manufacturingPlantNames, page, limit } =
       queryProcessesDto;
 
-    const manufacturingPlantIds = [];
+    const requestedPlantIds: number[] = [];
 
     if (manufacturingPlantId) {
-      manufacturingPlantIds.push(manufacturingPlantId);
-    } else if (manufacturingPlantNames?.length && !manufacturingPlantId) {
+      requestedPlantIds.push(manufacturingPlantId);
+    } else if (manufacturingPlantNames?.length) {
       // Una consulta para todos los nombres (antes una por nombre).
-      manufacturingPlantIds.push(
+      requestedPlantIds.push(
         ...(await this.manufacturingPlantsService.findIdsByNamesOrFail(
           manufacturingPlantNames,
         )),
       );
+    }
+
+    const allowedPlantIds = this.requestContext.scopedPlantIds;
+    const manufacturingPlantIds =
+      allowedPlantIds === null
+        ? requestedPlantIds
+        : requestedPlantIds.length
+          ? requestedPlantIds.filter((id) =>
+              allowedPlantIds.includes(Number(id)),
+            )
+          : allowedPlantIds;
+
+    if (allowedPlantIds !== null && !manufacturingPlantIds.length) {
+      return page && limit ? { data: [], count: 0 } : [];
     }
 
     const options: FindManyOptions<Processes> = {
@@ -97,17 +111,32 @@ export class ProcessesService {
   }
 
   async findOne(id: number, isActive = true): Promise<Processes> {
+    const allowedPlantIds = this.requestContext.scopedPlantIds;
+    if (allowedPlantIds !== null && !allowedPlantIds.length) {
+      throw new NotFoundException(`Proceso #${id} no encontrado`);
+    }
+
     const processes = await this.processesRepository.findOne({
       where: {
         id,
         ...(isActive && { isActive }),
-        manufacturingPlant: { isActive: true },
+        manufacturingPlant: {
+          isActive: true,
+          ...(allowedPlantIds !== null && { id: In(allowedPlantIds) }),
+        },
       },
       relations: ['manufacturingPlant'],
     });
 
     if (!processes) {
       throw new NotFoundException(`Proceso #${id} no encontrado`);
+    }
+
+    if (allowedPlantIds !== null) {
+      this.requestContext.assertOwnPlantRecord(
+        processes.manufacturingPlant.id,
+        `Proceso #${id} no encontrado`,
+      );
     }
 
     return processes;
@@ -123,10 +152,6 @@ export class ProcessesService {
     updateProcessesDto: UpdateProcessesDto,
   ): Promise<Processes> {
     const current = await this.findOne(id);
-    this.requestContext.assertOwnPlantRecord(
-      current.manufacturingPlant.id,
-      `Proceso #${id} no encontrado`,
-    );
     if (updateProcessesDto.manufacturingPlantId) {
       this.requestContext.assertManufacturingPlant(
         updateProcessesDto.manufacturingPlantId,
@@ -151,11 +176,7 @@ export class ProcessesService {
   }
 
   async remove(id: number): Promise<Processes> {
-    const current = await this.findOne(id);
-    this.requestContext.assertOwnPlantRecord(
-      current.manufacturingPlant.id,
-      `Proceso #${id} no encontrado`,
-    );
+    await this.findOne(id);
 
     await this.processesRepository.update(id, {
       isActive: false,

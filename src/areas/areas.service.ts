@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { RequestContextService } from '../shared/services/request-context.service.js';
 
-import { type FindManyOptions, ILike, Repository } from 'typeorm';
+import { type FindManyOptions, ILike, In, Repository } from 'typeorm';
 import { buildFindOrder, findPaginated } from '../shared/utils/index.js';
 
 import {
@@ -24,6 +24,31 @@ import { ManufacturingPlantsService } from '../manufacturing-plants/manufacturin
 @Injectable()
 export class AreasService {
   private readonly relations = ['createdBy', 'updatedBy', 'manufacturingPlant'];
+
+  /** Proyección explícita: nunca expone email/tokenVersion de createdBy/updatedBy. */
+  private readonly select = {
+    id: true,
+    name: true,
+    isActive: true,
+    coordinateX: true,
+    coordinateY: true,
+    zoomLevel: true,
+    createdAt: true,
+    updatedAt: true,
+    createdBy: { id: true, name: true },
+    updatedBy: { id: true, name: true },
+    manufacturingPlant: {
+      id: true,
+      name: true,
+      link: true,
+      lat: true,
+      lng: true,
+      timeZone: true,
+      isActive: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  } as const;
 
   constructor(
     @InjectRepository(Area)
@@ -117,17 +142,38 @@ export class AreasService {
       queryAreaDto.includeInactive,
     );
     const { name, manufacturingPlantId, page, limit } = queryAreaDto;
+    const allowedPlantIds = this.requestContext.scopedPlantIds;
+
+    let plantFilter: Record<string, unknown> = {
+      ...(!includeInactive && { isActive: true }),
+      ...(manufacturingPlantId && { id: manufacturingPlantId }),
+    };
+
+    if (allowedPlantIds !== null) {
+      const effectivePlantIds = manufacturingPlantId
+        ? allowedPlantIds.includes(Number(manufacturingPlantId))
+          ? [Number(manufacturingPlantId)]
+          : []
+        : allowedPlantIds;
+
+      if (!effectivePlantIds.length) {
+        return page && limit ? { data: [], count: 0 } : [];
+      }
+
+      plantFilter = {
+        ...(!includeInactive && { isActive: true }),
+        id: In(effectivePlantIds),
+      };
+    }
 
     const options: FindManyOptions<Area> = {
       where: {
         ...(!includeInactive && { isActive: true }),
         ...(name && { name: ILike(`%${name}%`) }),
-        manufacturingPlant: {
-          ...(!includeInactive && { isActive: true }),
-          ...(manufacturingPlantId && { id: manufacturingPlantId }),
-        },
+        manufacturingPlant: plantFilter,
       },
       relations: this.relations,
+      select: this.select,
       order: buildFindOrder(AREA_SORT_COLUMNS, queryAreaDto, AREA_DEFAULT_SORT),
     };
 
@@ -137,13 +183,31 @@ export class AreasService {
   }
 
   async findOne(id: number, isActive = true): Promise<Area> {
+    const allowedPlantIds = this.requestContext.scopedPlantIds;
+    if (allowedPlantIds !== null && !allowedPlantIds.length) {
+      throw new NotFoundException(`Área #${id} no encontrada`);
+    }
+
     const area = await this.areaRepository.findOne({
-      where: { id },
+      where: {
+        id,
+        ...(allowedPlantIds !== null && {
+          manufacturingPlant: { id: In(allowedPlantIds) },
+        }),
+      },
       relations: this.relations,
+      select: this.select,
     });
 
     if (!area) {
       throw new NotFoundException(`Área #${id} no encontrada`);
+    }
+
+    if (allowedPlantIds !== null) {
+      this.requestContext.assertOwnPlantRecord(
+        area.manufacturingPlant.id,
+        `Área #${id} no encontrada`,
+      );
     }
 
     if (isActive && !area.isActive) {
@@ -156,10 +220,6 @@ export class AreasService {
   async update(id: number, updateAreaDto: UpdateAreaDto): Promise<Area> {
     const updatedBy = this.requestContext.userId;
     const areaCurrent = await this.findOne(id);
-    this.requestContext.assertOwnPlantRecord(
-      areaCurrent.manufacturingPlant.id,
-      `Área #${id} no encontrada`,
-    );
     if (updateAreaDto.manufacturingPlantId) {
       this.requestContext.assertManufacturingPlant(
         updateAreaDto.manufacturingPlantId,
@@ -204,10 +264,6 @@ export class AreasService {
   async remove(id: number): Promise<Area> {
     const updatedBy = this.requestContext.userId;
     const area = await this.findOne(id);
-    this.requestContext.assertOwnPlantRecord(
-      area.manufacturingPlant.id,
-      `Área #${id} no encontrada`,
-    );
 
     area.isActive = false;
     area.updatedBy = { id: updatedBy } as User;

@@ -13,7 +13,7 @@ import { OUTSIDE_PLANTS_MESSAGE } from './user-plant-scope.js';
 const valid = {
   name: 'Ana',
   email: 'ana@hallazgos.test',
-  password: 'Clave-1',
+  password: 'Clave-Segura-1',
   rule: 'General',
   manufacturingPlantNames: ['Tepotzotlán'],
 };
@@ -138,7 +138,7 @@ describe('UsersController: GET /users/supervisors', () => {
 
 describe('UsersController: permisos de escritura', () => {
   it.each(['General', 'Supervisor'])(
-    'rechaza POST, PATCH y DELETE para %s sin invocar escrituras',
+    'rechaza GET /:id, POST, PATCH y DELETE para %s sin invocar al servicio (GET / sigue abierto)',
     async (role) => {
       const http = await createHttpTestApp({
         controllers: [UsersController],
@@ -147,9 +147,13 @@ describe('UsersController: permisos de escritura', () => {
       });
       const service = http.get(UsersService);
       try {
+        await http.http().get('/users').expect(200);
+        expect(service.findAllForRequest).toHaveBeenCalled();
+        await http.http().get('/users/7').expect(403);
         await http.http().post('/users').send(valid).expect(403);
         await http.http().patch('/users/7').send(valid).expect(403);
         await http.http().delete('/users/7').expect(403);
+        expect(service.findOneForRequest).not.toHaveBeenCalled();
         expect(service.create).not.toHaveBeenCalled();
         expect(service.update).not.toHaveBeenCalled();
         expect(service.remove).not.toHaveBeenCalled();

@@ -7,7 +7,7 @@
  */
 import request from 'supertest';
 
-import { createE2eApp, type E2eApp } from './e2e-app.js';
+import { createE2eApp, tokenFromCookie, type E2eApp } from './e2e-app.js';
 import { TEST_PASSWORD } from './fixtures.js';
 
 describe('E2E: auth', () => {
@@ -20,13 +20,17 @@ describe('E2E: auth', () => {
   afterAll(() => e2e?.close());
 
   describe('POST /auth/login', () => {
-    it('con credenciales correctas responde la cookie de sesión y el token', async () => {
+    it('con credenciales correctas responde la cookie de sesión y no expone el token en el cuerpo', async () => {
       const res = await e2e
         .call('post', '/auth/login')
         .send({ email: 'general@hallazgos.test', password: TEST_PASSWORD })
         .expect(201);
 
-      expect(res.body.token).toEqual(expect.any(String));
+      expect(res.body).toEqual({
+        message: 'Inicio de sesión correctamente.',
+      });
+      expect(tokenFromCookie(res)).toEqual(expect.any(String));
+      expect(tokenFromCookie(res).length).toBeGreaterThan(0);
       expect(res.headers['set-cookie'][0]).toMatch(/^token=.+HttpOnly/i);
       // Anti-CSRF: no viaja en nada que empiece en otro sitio.
       expect(res.headers['set-cookie'][0]).toMatch(/SameSite=Strict/i);

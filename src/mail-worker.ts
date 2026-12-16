@@ -73,7 +73,6 @@ async function main() {
   );
   let polling = false;
   let stopped = false;
-  let lastMetrics = 0;
   let wasReady = false;
   async function poll() {
     if (polling || stopped) return;
@@ -93,10 +92,6 @@ async function main() {
             attempts: 1,
           },
         );
-      if (Date.now() - lastMetrics > 30_000) {
-        await delivery.metrics();
-        lastMetrics = Date.now();
-      }
       if (!wasReady) delivery.event('mail_worker_ready');
       wasReady = true;
     } catch (error) {
@@ -113,14 +108,13 @@ async function main() {
       polling = false;
     }
   }
+  const reportMetrics = () =>
+    void delivery
+      .metrics()
+      .catch(() => delivery.event('mail_database_unavailable', {}, true));
   const timer = setInterval(() => void poll(), 5000);
-  const heartbeat = setInterval(
-    () =>
-      void delivery
-        .metrics()
-        .catch(() => delivery.event('mail_database_unavailable', {}, true)),
-    30_000,
-  );
+  const heartbeat = setInterval(reportMetrics, 30_000);
+  reportMetrics();
   await poll();
   exitOnSignal(async () => {
     stopped = true;

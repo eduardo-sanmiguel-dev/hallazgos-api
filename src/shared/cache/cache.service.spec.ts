@@ -25,10 +25,18 @@ const memoryClient = () => {
     store,
     ttl,
     get: jest.fn(async (key: string) => store.get(key) ?? null),
+    mget: jest.fn(async (...keys: string[]) =>
+      keys.map((key) => store.get(key) ?? null),
+    ),
     set: jest.fn(async (key: string, value: string, _mode, seconds) => {
       store.set(key, value);
       ttl.set(key, seconds);
       return 'OK';
+    }),
+    del: jest.fn(async (...keys: string[]) => {
+      let removed = 0;
+      for (const key of keys) if (store.delete(key)) removed++;
+      return removed;
     }),
     incr: jest.fn(async (key: string) => {
       const next = Number(store.get(key) ?? 0) + 1;
@@ -150,6 +158,83 @@ describe('CacheService', () => {
     await cache.remember('dashboard', 'k', load);
 
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  describe('rememberDirect e invalidateKeys (1 roundtrip con MGET + DEL por llave)', () => {
+    it('lee generación y dato en un solo MGET y se invalida por llave directa o global', async () => {
+      const load = jest
+        .fn()
+        .mockResolvedValueOnce({ id: 7, name: 'Ana' })
+        .mockResolvedValueOnce({ id: 7, name: 'Ana 2' })
+        .mockResolvedValueOnce({ id: 7, name: 'Ana 3' });
+
+      await expect(
+        cache.rememberDirect('sessions', 'user:7', load),
+      ).resolves.toEqual({ id: 7, name: 'Ana' });
+      await flush();
+
+      await expect(
+        cache.rememberDirect('sessions', 'user:7', load),
+      ).resolves.toEqual({ id: 7, name: 'Ana' });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(client.mget).toHaveBeenCalledWith(
+        'cache:gen:sessions',
+        'cache:sessions:user:7',
+      );
+      expect(client.get).not.toHaveBeenCalled();
+
+      // Invalidación directa por llave: solo borra esa clave.
+      await cache.invalidateKeys([
+        'cache:sessions:user:7',
+        'cache:sessions:user:7',
+      ]);
+      expect(client.del).toHaveBeenCalledWith('cache:sessions:user:7');
+      await expect(
+        cache.rememberDirect('sessions', 'user:7', load),
+      ).resolves.toEqual({ id: 7, name: 'Ana 2' });
+      await flush();
+
+      // Invalidación global del espacio: invalida aunque la llave siga presente.
+      await cache.invalidate(['sessions']);
+      await expect(
+        cache.rememberDirect('sessions', 'user:7', load),
+      ).resolves.toEqual({ id: 7, name: 'Ana 3' });
+    });
+
+    it('maneja errores de Redis, valores vacíos/grandes y listas vacías sin fallar', async () => {
+      await cache.invalidateKeys([]);
+      expect(client.del).not.toHaveBeenCalled();
+
+      await cache.rememberDirect('sessions', 'empty', async () => undefined);
+      await cache.rememberDirect('sessions', 'huge', async () =>
+        'x'.repeat(2 * 1024 * 1024 + 1),
+      );
+      await flush();
+      expect(client.set).not.toHaveBeenCalled();
+
+      client.mget.mockRejectedValueOnce(new Error('timeout'));
+      await expect(
+        cache.rememberDirect('sessions', 'user:9', async () => 'db'),
+      ).resolves.toBe('db');
+      expect(warn).toHaveBeenCalled();
+
+      client.set.mockRejectedValueOnce(new Error('OOM'));
+      await cache.rememberDirect('sessions', 'user:10', async () => 'ok');
+      await flush();
+
+      client.del.mockRejectedValueOnce(new Error('timeout'));
+      await expect(
+        cache.invalidateKeys(['cache:sessions:user:10']),
+      ).resolves.toBeUndefined();
+
+      const disabled = new CacheService(config());
+      await expect(
+        disabled.rememberDirect('sessions', 'user:1', async () => 'direct'),
+      ).resolves.toBe('direct');
+      await expect(
+        disabled.invalidateKeys(['cache:sessions:user:1']),
+      ).resolves.toBeUndefined();
+    });
   });
 
   it('la llave no depende del orden de los filtros ni de los que vienen vacíos', () => {

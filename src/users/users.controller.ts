@@ -5,6 +5,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
   UseGuards,
@@ -54,24 +55,28 @@ export class UsersController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.usersService.findOneForRequest(+id);
+  @UseGuards(AdminGuard)
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.findOneForRequest(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
-  async update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
-    await this.usersService.findOneForWrite(+id);
+  async update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() updateUserDto: UpdateUserDto,
+  ) {
+    await this.usersService.findOneForWrite(id);
     this.usersService.assertPlantsForRequest(
       updateUserDto.manufacturingPlantNames,
     );
-    return this.usersService.update(+id, updateUserDto);
+    return this.usersService.update(id, updateUserDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  async remove(@Param('id') id: string) {
-    await this.usersService.findOneForWrite(+id);
-    return this.usersService.remove(+id);
+  async remove(@Param('id', ParseIntPipe) id: number) {
+    await this.usersService.findOneForWrite(id);
+    return this.usersService.remove(id);
   }
 }

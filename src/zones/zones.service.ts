@@ -29,6 +29,38 @@ export class ZonesService {
     'area',
   ];
 
+  /** Proyección explícita: nunca expone email/tokenVersion de createdBy/updatedBy. */
+  private readonly select = {
+    id: true,
+    name: true,
+    isActive: true,
+    createdAt: true,
+    updatedAt: true,
+    createdBy: { id: true, name: true },
+    updatedBy: { id: true, name: true },
+    manufacturingPlant: {
+      id: true,
+      name: true,
+      link: true,
+      lat: true,
+      lng: true,
+      timeZone: true,
+      isActive: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+    area: {
+      id: true,
+      name: true,
+      isActive: true,
+      coordinateX: true,
+      coordinateY: true,
+      zoomLevel: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  } as const;
+
   constructor(
     @InjectRepository(Zone)
     private readonly zoneRepository: Repository<Zone>,
@@ -89,17 +121,31 @@ export class ZonesService {
       view,
     } = queryZoneDto;
 
-    const manufacturingPlantIds = [];
+    const requestedPlantIds: number[] = [];
 
     if (manufacturingPlantId) {
-      manufacturingPlantIds.push(manufacturingPlantId);
-    } else if (manufacturingPlantNames?.length && !manufacturingPlantId) {
+      requestedPlantIds.push(manufacturingPlantId);
+    } else if (manufacturingPlantNames?.length) {
       // Una consulta para todos los nombres (antes una por nombre).
-      manufacturingPlantIds.push(
+      requestedPlantIds.push(
         ...(await this.manufacturingPlantsService.findIdsByNamesOrFail(
           manufacturingPlantNames,
         )),
       );
+    }
+
+    const allowedPlantIds = this.requestContext.scopedPlantIds;
+    const manufacturingPlantIds =
+      allowedPlantIds === null
+        ? requestedPlantIds
+        : requestedPlantIds.length
+          ? requestedPlantIds.filter((id) =>
+              allowedPlantIds.includes(Number(id)),
+            )
+          : allowedPlantIds;
+
+    if (allowedPlantIds !== null && !manufacturingPlantIds.length) {
+      return view !== 'options' && page && limit ? { data: [], count: 0 } : [];
     }
 
     const options: FindManyOptions<Zone> = {
@@ -126,6 +172,7 @@ export class ZonesService {
             }),
       },
       relations: this.relations,
+      select: this.select,
       order: buildFindOrder(ZONE_SORT_COLUMNS, queryZoneDto, ZONE_DEFAULT_SORT),
     };
 
@@ -148,17 +195,33 @@ export class ZonesService {
   }
 
   async findOne(id: number, isActive = true): Promise<Zone> {
+    const allowedPlantIds = this.requestContext.scopedPlantIds;
+    if (allowedPlantIds !== null && !allowedPlantIds.length) {
+      throw new NotFoundException(`Zona #${id} no encontrada`);
+    }
+
     const zone = await this.zoneRepository.findOne({
       where: {
         id,
         ...(isActive && { isActive }),
-        manufacturingPlant: { isActive: true },
+        manufacturingPlant: {
+          isActive: true,
+          ...(allowedPlantIds !== null && { id: In(allowedPlantIds) }),
+        },
       },
       relations: this.relations,
+      select: this.select,
     });
 
     if (!zone) {
       throw new NotFoundException(`Zona #${id} no encontrada`);
+    }
+
+    if (allowedPlantIds !== null) {
+      this.requestContext.assertOwnPlantRecord(
+        zone.manufacturingPlant.id,
+        `Zona #${id} no encontrada`,
+      );
     }
 
     return zone;
@@ -184,10 +247,6 @@ export class ZonesService {
     const updatedBy = this.requestContext.userId;
 
     const current = await this.findOne(id);
-    this.requestContext.assertOwnPlantRecord(
-      current.manufacturingPlant.id,
-      `Zona #${id} no encontrada`,
-    );
     if (updateZoneDto.manufacturingPlantId) {
       this.requestContext.assertManufacturingPlant(
         updateZoneDto.manufacturingPlantId,
@@ -235,10 +294,6 @@ export class ZonesService {
   async remove(id: number): Promise<Zone> {
     const updatedBy = this.requestContext.userId;
     const zone = await this.findOne(id);
-    this.requestContext.assertOwnPlantRecord(
-      zone.manufacturingPlant.id,
-      `Zona #${id} no encontrada`,
-    );
 
     zone.isActive = false;
     zone.updatedBy = { id: updatedBy } as User;

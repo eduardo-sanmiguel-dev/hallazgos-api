@@ -245,6 +245,68 @@ describe('UsersService', () => {
       expect(plants.findAllByNames).toHaveBeenCalledWith(['Tepotzotlán']);
       expect(users.save).toHaveBeenCalled();
     });
+
+    it('rechaza con 404 zonas o procesos de una planta no asignada al usuario o sin formato válido', async () => {
+      await expect(
+        service.create({
+          ...dto,
+          zoneNames: ['Manizales - Almacén'],
+        }),
+      ).rejects.toThrow(
+        new NotFoundException('Zona no pertenece a las plantas asignadas'),
+      );
+      await expect(
+        service.create({
+          ...dto,
+          zoneNames: ['SinSeparador'],
+        }),
+      ).rejects.toThrow(
+        new NotFoundException('Zona no pertenece a las plantas asignadas'),
+      );
+      await expect(
+        service.create({
+          ...dto,
+          processNames: ['Manizales - Producción'],
+        }),
+      ).rejects.toThrow(
+        new NotFoundException('Proceso no pertenece a las plantas asignadas'),
+      );
+      expect(users.save).not.toHaveBeenCalled();
+    });
+
+    it('en petición HTTP también rechaza zonas/procesos fuera de las plantas del administrador en sesión', async () => {
+      const manizales = buildManufacturingPlant({ id: 2, name: 'Manizales' });
+      plants.findAllByNames.mockResolvedValue([tepotzotlan, manizales]);
+      const admin = buildUser({
+        id: 1,
+        role: ROLE_ADMINISTRADOR,
+        manufacturingPlants: [tepotzotlan],
+      });
+
+      await expect(
+        runAsUser(admin, () =>
+          service.create({
+            ...dto,
+            manufacturingPlantNames: ['Tepotzotlán', 'Manizales'],
+            zoneNames: ['Manizales - Almacén'],
+          }),
+        ),
+      ).rejects.toThrow(
+        new NotFoundException('Zona no pertenece a las plantas asignadas'),
+      );
+      await expect(
+        runAsUser(
+          buildUser({
+            id: 1,
+            role: ROLE_ADMINISTRADOR,
+            manufacturingPlants: undefined as never,
+          }),
+          () => service.create(dto),
+        ),
+      ).rejects.toThrow(
+        new NotFoundException('Zona no pertenece a las plantas asignadas'),
+      );
+    });
   });
 
   describe('findAll', () => {
@@ -666,6 +728,31 @@ describe('UsersService', () => {
     });
   });
 
+  describe('findManyByIds', () => {
+    it('devuelve todos los usuarios pedidos en una sola consulta y sin plantas inactivas', async () => {
+      const inactive = buildManufacturingPlant({ id: 2, isActive: false });
+      const u1 = buildUser({
+        id: 1,
+        manufacturingPlants: [tepotzotlan, inactive],
+      });
+      const u2 = buildUser({ id: 2, manufacturingPlants: [tepotzotlan] });
+      users.find.mockResolvedValue([u2, u1]);
+
+      const result = await service.findManyByIds([1, 2]);
+
+      expect(result.map((u) => u.id)).toEqual([1, 2]);
+      expect(result[0].manufacturingPlants).toEqual([tepotzotlan]);
+    });
+
+    it('lanza NotFoundException si falta alguno de los usuarios pedidos', async () => {
+      users.find.mockResolvedValue([buildUser({ id: 1 })]);
+
+      await expect(service.findManyByIds([1, 99])).rejects.toThrow(
+        new NotFoundException('Usuario #99 no encontrado'),
+      );
+    });
+  });
+
   describe.each([
     ['findSupervisor', 'zones', { zoneId: 10 }],
     ['findProcesses', 'processes', { processId: 20 }],
@@ -1048,6 +1135,28 @@ describe('UsersService', () => {
       });
     });
 
+    it('en update rechaza con 404 zonas o procesos de otra planta', async () => {
+      await expect(
+        service.update(30, {
+          rule: ROLE_SUPERVISOR,
+          manufacturingPlantNames: ['Tepotzotlán'],
+          zoneNames: ['Manizales - Almacén'],
+        }),
+      ).rejects.toThrow(
+        new NotFoundException('Zona no pertenece a las plantas asignadas'),
+      );
+      await expect(
+        service.update(30, {
+          rule: ROLE_SUPERVISOR,
+          manufacturingPlantNames: ['Tepotzotlán'],
+          processNames: ['Manizales - Producción'],
+        }),
+      ).rejects.toThrow(
+        new NotFoundException('Proceso no pertenece a las plantas asignadas'),
+      );
+      expect(users.save).not.toHaveBeenCalled();
+    });
+
     it('si deja de ser supervisor se le quitan zonas y procesos', async () => {
       await service.update(30, {
         rule: ROLE_ADMINISTRADOR,
@@ -1059,8 +1168,26 @@ describe('UsersService', () => {
       expect(zones.findAllByManufacturingPlantNames).not.toHaveBeenCalled();
     });
 
-    it('con contraseña nueva la guarda hasheada', async () => {
+    it('en una actualización parcial conserva nombre, correo, rol, zonas y procesos omitidos', async () => {
       await service.update(30, {
+        manufacturingPlantNames: ['Tepotzotlán'],
+      });
+
+      expect(savedUser()).toMatchObject({
+        id: 30,
+        name: 'Antes',
+        email: 'antes@hallazgos.test',
+        role: ROLE_SUPERVISOR,
+        zones: [{ id: 1 }],
+        processes: [{ id: 2 }],
+        manufacturingPlants: [tepotzotlan],
+      });
+      expect(zones.findAllByManufacturingPlantNames).not.toHaveBeenCalled();
+      expect(processes.findAllByManufacturingPlantNames).not.toHaveBeenCalled();
+    });
+
+    it('con contraseña nueva la guarda hasheada y no la expone en la respuesta', async () => {
+      const result = await service.update(30, {
         rule: ROLE_ADMINISTRADOR,
         manufacturingPlantNames: ['Tepotzotlán'],
         password: 'Nueva-clave-5',
@@ -1071,6 +1198,7 @@ describe('UsersService', () => {
       await expect(argon2.verify(password, 'Nueva-clave-5')).resolves.toBe(
         true,
       );
+      expect(result).not.toHaveProperty('password');
     });
 
     it('con contraseña nueva cierra las sesiones abiertas del usuario (sube su versión)', async () => {

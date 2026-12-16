@@ -6,9 +6,12 @@ import {
   IsArray,
   IsPositive,
   IsString,
+  Matches,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+
+const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 
 class EquipmentDto {
   @IsInt()
@@ -28,6 +31,9 @@ export class CreateEppDto {
 
   @IsString()
   @IsNotEmpty()
+  @Matches(PNG_DATA_URL, {
+    message: 'La firma debe ser una imagen PNG válida en base64.',
+  })
   signature: string;
 
   // Antes se aceptaba una entrega sin equipos (quedaba vacía).

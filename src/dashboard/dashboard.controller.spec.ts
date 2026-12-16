@@ -238,13 +238,20 @@ describe('DashboardController (HTTP)', () => {
   it.each([
     ['main-types-global-trend-details', 'findMainTypesGlobalTrendDetails'],
     ['percentage-compliance-by-zone', 'findPercentageComplianceByZone'],
-  ])('/%s recibe planta y tipo principal numéricos', async (route, method) => {
-    await get(route, { manufacturingPlantId: '1', mainTypeId: '5' }).expect(
-      200,
-    );
+  ])(
+    '/%s recibe planta y tipo principal numéricos (rechaza no numéricos con 400)',
+    async (route, method) => {
+      await get(route, { manufacturingPlantId: '1', mainTypeId: '5' }).expect(
+        200,
+      );
+      await get(route, { manufacturingPlantId: '1', mainTypeId: 'abc' }).expect(
+        400,
+      );
 
-    expect(service[method].mock.calls[0].slice(0, 2)).toEqual([1, 5]);
-  });
+      expect(service[method].mock.calls).toHaveLength(1);
+      expect(service[method].mock.calls[0].slice(0, 2)).toEqual([1, 5]);
+    },
+  );
 
   it.each(GLOBAL)('/%s no exige planta', async (route, method) => {
     await get(route).expect(200);
@@ -270,7 +277,9 @@ describe('DashboardController: caché de las gráficas por filtros', () => {
   const store = new Map<string, string>();
   const client: CacheClient = {
     get: async (key) => store.get(key) ?? null,
+    mget: async (...keys) => keys.map((key) => store.get(key) ?? null),
     set: async (key, value) => store.set(key, value),
+    del: async (...keys) => keys.filter((key) => store.delete(key)).length,
     incr: async () => 1,
     expire: async () => 1,
     quit: async () => 'OK',

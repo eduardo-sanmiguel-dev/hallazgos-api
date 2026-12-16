@@ -53,10 +53,16 @@ describe('evidence-permissions', () => {
     ).toEqual({ supervisorOverride: false, cancelEvidence: false });
   });
 
-  it('mismo criterio que antes: el correo debe coincidir exacto', () => {
-    expect(hasSupervisorOverride({ email: 'KLARIOS@hadamexico.com' })).toBe(
-      false,
+  it('no distingue mayúsculas ni espacios alrededor del correo', () => {
+    expect(hasSupervisorOverride({ email: ' KLARIOS@hadamexico.com ' })).toBe(
+      true,
     );
+    expect(
+      canCancelEvidences({
+        email: ' DTRUJILLO@HADAMEXICO.COM ',
+        role: ROLE_SUPERVISOR,
+      }),
+    ).toBe(true);
   });
 
   it('las listas no cambian al moverlas desde EvidencesService', () => {

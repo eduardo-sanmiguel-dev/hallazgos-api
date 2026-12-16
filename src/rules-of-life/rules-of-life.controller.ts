@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
 } from '@nestjs/common';
 
@@ -35,22 +36,22 @@ export class RulesOfLifeController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.rulesOfLifeService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.rulesOfLifeService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateRulesOfLifeDto: UpdateRulesOfLifeDto,
   ) {
-    return this.rulesOfLifeService.update(+id, updateRulesOfLifeDto);
+    return this.rulesOfLifeService.update(id, updateRulesOfLifeDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.rulesOfLifeService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.rulesOfLifeService.remove(id);
   }
 }

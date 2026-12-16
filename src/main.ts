@@ -16,6 +16,7 @@ import { notifyProcessReady } from './shared/utils/process-ready.js';
 import { httpAccessLog } from './shared/middlewares/http-access-log.middleware.js';
 import { httpCacheHeaders } from './shared/middlewares/http-cache.middleware.js';
 import { timingAllowOrigin } from './shared/middlewares/timing-allow-origin.middleware.js';
+import { ENV_PRODUCTION } from './shared/constants/index.js';
 import { corsOptions } from './config/cors.config.js';
 import {
   createOpenObserveLogger,
@@ -82,7 +83,14 @@ async function bootstrap() {
   const environment = configService.get<string>('environment');
 
   await app.get(DeploymentUpdatesService).attach(app.getHttpServer());
-  await app.listen(port, '0.0.0.0');
+  // En producción solo loopback (Nginx hace de proxy TLS); en dev se acepta LAN.
+  const host = environment === ENV_PRODUCTION ? '127.0.0.1' : '0.0.0.0';
+  await app.listen(port, host);
+  if (observeLogger) {
+    const flushLogs = () => void observeLogger.close();
+    process.once('SIGTERM', flushLogs);
+    process.once('SIGINT', flushLogs);
+  }
   notifyProcessReady();
 
   logger.debug(`Running on port: [${port}], environment: [${environment}]`);

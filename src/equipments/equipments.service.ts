@@ -63,12 +63,6 @@ export class EquipmentsService {
     return this.findOne(equipment.id);
   }
 
-  async seed() {
-    return {
-      message: 'Carga inicial de equipos completada.',
-    };
-  }
-
   private listWhere(
     manufacturingPlantId: number | undefined,
     name: string,
@@ -171,12 +165,15 @@ export class EquipmentsService {
   async update(id: number, updateEquipmentDto: UpdateEquipmentDto) {
     const updatedBy = this.requestContext.user;
 
-    const { price } = updateEquipmentDto;
+    const { price, manufacturingPlantId, ...rest } = updateEquipmentDto;
 
     const equipment = await this.findOne(id);
     const updatedAt = new Date();
 
-    Object.assign(equipment, updateEquipmentDto, {
+    Object.assign(equipment, rest, {
+      ...(manufacturingPlantId && {
+        manufacturingPlant: { id: manufacturingPlantId },
+      }),
       updatedAt,
       updatedBy,
     });

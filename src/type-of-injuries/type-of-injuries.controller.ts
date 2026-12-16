@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
 } from '@nestjs/common';
 
@@ -29,22 +30,22 @@ export class TypeOfInjuriesController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.typeOfInjuriesService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.typeOfInjuriesService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateTypeOfInjuryDto: UpdateTypeOfInjuryDto,
   ) {
-    return this.typeOfInjuriesService.update(+id, updateTypeOfInjuryDto);
+    return this.typeOfInjuriesService.update(id, updateTypeOfInjuryDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.typeOfInjuriesService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.typeOfInjuriesService.remove(id);
   }
 }

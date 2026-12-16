@@ -6,6 +6,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  MinLength,
 } from 'class-validator';
 
 import { parseStringArrayQueryByKey } from '../../shared/utils/index.js';
@@ -20,6 +21,7 @@ export class UpdateUserDto extends PartialType(
   @IsOptional()
   @IsNotEmpty()
   @IsString()
+  @MinLength(8)
   password?: string;
 
   // Obligatorio también al editar: la edición reemplaza las plantas del

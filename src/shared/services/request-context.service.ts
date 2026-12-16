@@ -52,6 +52,25 @@ export class RequestContextService {
     return this.request.user ?? null;
   }
 
+  /**
+   * Usuario en sesión si hay petición activa; null fuera de HTTP (cron,
+   * worker o llamadas internas en pruebas) o en rutas sin sesión.
+   */
+  get currentUserOrNull(): User | null {
+    return storage.getStore()?.user ?? null;
+  }
+
+  /**
+   * Ids de plantas del usuario si hay petición autenticada; null fuera de HTTP
+   * o sin sesión (permite conservar compatibilidad con llamadas internas).
+   */
+  get scopedPlantIds(): number[] | null {
+    const user = this.currentUserOrNull;
+    return user
+      ? (user.manufacturingPlants ?? []).map(({ id }) => Number(id))
+      : null;
+  }
+
   /** Usuario en sesión; 401 si la petición no está autenticada. */
   get user(): User {
     const user = this.userOrNull;
@@ -95,5 +114,10 @@ export class RequestContextService {
   /** Ids de las plantas asignadas al usuario en sesión. */
   get manufacturingPlantIds(): number[] {
     return (this.user.manufacturingPlants ?? []).map(({ id }) => id);
+  }
+
+  /** Ids de plantas ordenados (para llaves de caché aisladas por alcance). */
+  get sortedManufacturingPlantIds(): number[] {
+    return [...this.manufacturingPlantIds].sort((a, b) => a - b);
   }
 }

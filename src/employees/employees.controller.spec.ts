@@ -88,18 +88,6 @@ describe('EmployeesController: catálogos', () => {
     await http.close();
   });
 
-  it('POST seed delega al servicio', async () => {
-    const http = await createHttpTestApp({
-      controllers: [EmployeesController],
-      providers: [mockProvider(EmployeesService)],
-      user: buildAdmin(),
-    });
-    const service = http.get(EmployeesService);
-    service.seed.mockResolvedValue({ message: 'ok' });
-
-    await http.http().post('/employees/seed').expect(201, { message: 'ok' });
-    await http.close();
-  });
 });
 
 describe('EmployeesController: paginación', () => {

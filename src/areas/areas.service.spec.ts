@@ -140,6 +140,39 @@ describe('AreasService', () => {
         id: 'DESC',
       });
     });
+
+    it('en petición HTTP filtra solo por las plantas del usuario y proyecta createdBy/updatedBy sin PII', async () => {
+      await as(() => service.findAll({}));
+
+      const args = areas.find.mock.calls[0][0] as unknown as {
+        where: { manufacturingPlant: { id: FindOperator<number[]> } };
+        select: unknown;
+      };
+      expect(args.where.manufacturingPlant.id.value).toEqual([1, 2]);
+      expect(args.select).toMatchObject({
+        createdBy: { id: true, name: true },
+        updatedBy: { id: true, name: true },
+      });
+    });
+
+    it('en petición HTTP intersecta el filtro de planta y devuelve vacío para planta ajena', async () => {
+      await as(() => service.findAll({ manufacturingPlantId: 2 }));
+      const args = areas.find.mock.calls[0][0] as unknown as {
+        where: { manufacturingPlant: { id: FindOperator<number[]> } };
+      };
+      expect(args.where.manufacturingPlant.id.value).toEqual([2]);
+
+      areas.find.mockClear();
+      await expect(
+        as(() => service.findAll({ manufacturingPlantId: 3 })),
+      ).resolves.toEqual([]);
+      await expect(
+        as(() =>
+          service.findAll({ manufacturingPlantId: 3, page: 1, limit: 10 }),
+        ),
+      ).resolves.toEqual({ data: [], count: 0 });
+      expect(areas.find).not.toHaveBeenCalled();
+    });
   });
 
   describe('findOne', () => {
@@ -158,6 +191,21 @@ describe('AreasService', () => {
         new BadRequestException('El área #4 está inactiva'),
       );
       await expect(service.findOne(4, false)).resolves.toMatchObject({ id: 4 });
+    });
+
+    it('en petición HTTP limita por plantas del usuario y responde 404 sin plantas o con área ajena', async () => {
+      await expect(
+        runAsUser(buildUser({ manufacturingPlants: [] }), () =>
+          service.findOne(4),
+        ),
+      ).rejects.toThrow(new NotFoundException('Área #4 no encontrada'));
+
+      areas.findOne.mockResolvedValue(
+        stored({ manufacturingPlant: { id: 3 } as never }),
+      );
+      await expect(as(() => service.findOne(4))).rejects.toThrow(
+        new NotFoundException('Área #4 no encontrada'),
+      );
     });
   });
 

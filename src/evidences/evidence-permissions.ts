@@ -37,15 +37,17 @@ export const CANCEL_EVIDENCE_EMAILS: readonly string[] = [
   'eduardo-266@hotmail.com',
 ];
 
+const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
 export const hasSupervisorOverride = (user: Pick<User, 'email'>): boolean =>
-  SUPERVISOR_OVERRIDE_EMAILS.includes(user.email);
+  SUPERVISOR_OVERRIDE_EMAILS.includes(normalizeEmail(user.email));
 
 /** Administrador o correo de la lista de cancelación. */
 export const canCancelEvidences = (
   user: Pick<User, 'email' | 'role'>,
 ): boolean =>
   user.role === ROLE_ADMINISTRADOR ||
-  CANCEL_EVIDENCE_EMAILS.includes(user.email);
+  CANCEL_EVIDENCE_EMAILS.includes(normalizeEmail(user.email));
 
 export interface EvidencePermissions {
   /** Actúa como supervisor en cualquier hallazgo. */

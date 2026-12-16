@@ -8,7 +8,6 @@ import {
   CreateEppDto,
   type EppSortableColumn,
   QueryEppDto,
-  UpdateEppDto,
 } from './dto/index.js';
 import { Equipment } from '../equipments/entities/index.js';
 import { Epp, EppEquipment } from './entities/index.js';
@@ -261,13 +260,19 @@ export class EppsService {
 
   /** Nombre del archivo con los datos actuales del empleado y la hora del usuario. */
   async getDownloadFileName(employeeId: number, timeZone?: string) {
+    const allowedPlantIds = this.requestContext.scopedPlantIds;
     const employee = await this.employeeRepository.findOne({
       where: { id: employeeId },
       relations: ['position', 'manufacturingPlants'],
     });
 
+    const visiblePlants = (employee?.manufacturingPlants ?? []).filter(
+      (plant) =>
+        allowedPlantIds === null || allowedPlantIds.includes(Number(plant.id)),
+    );
+
     return buildEppFileName({
-      plants: (employee?.manufacturingPlants ?? [])
+      plants: visiblePlants
         .sort((a, b) => a.id - b.id)
         .map(({ name }) => name),
       code: employee?.code,
@@ -498,14 +503,6 @@ export class EppsService {
     if (!visible)
       throw new NotFoundException(`Entrega de EPP #${id} no encontrada.`);
     return visible;
-  }
-
-  update(id: number, updateEppDto: UpdateEppDto) {
-    return { id, updateEppDto };
-  }
-
-  remove(id: number) {
-    return `This action removes a #${id} epp`;
   }
 
   async removeHistory(equipmentHistoryId: number) {

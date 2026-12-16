@@ -8,8 +8,8 @@ import {
   Get,
   Post,
   Body,
-  Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
   UploadedFile,
@@ -18,7 +18,7 @@ import {
 } from '@nestjs/common';
 import { AdminGuard } from '../shared/guards/admin.guard.js';
 
-import { CreateIcsDto, FiltersIcsDto, UpdateIcsDto } from './dto/index.js';
+import { CreateIcsDto, FiltersIcsDto } from './dto/index.js';
 import { IcsService } from './ics.service.js';
 import { withDefaultPage } from '../shared/dto/pagination.decorators.js';
 import { TracedFileInterceptor } from '../shared/interceptors/traced-file.interceptor.js';
@@ -65,19 +65,13 @@ export class IcsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.icsService.findOne(+id);
-  }
-
-  @Patch(':id')
-  @UseGuards(AdminGuard)
-  update(@Param('id') id: string, @Body() updateIcsDto: UpdateIcsDto) {
-    return this.icsService.update(+id, updateIcsDto);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.icsService.findOne(id);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.icsService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.icsService.remove(id);
   }
 }

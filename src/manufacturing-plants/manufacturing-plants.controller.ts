@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
 } from '@nestjs/common';
@@ -45,25 +46,25 @@ export class ManufacturingPlantsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.manufacturingPlantsService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.manufacturingPlantsService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateManufacturingPlantDto: UpdateManufacturingPlantDto,
   ) {
     return this.manufacturingPlantsService.update(
-      +id,
+      id,
       updateManufacturingPlantDto,
     );
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.manufacturingPlantsService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.manufacturingPlantsService.remove(id);
   }
 }

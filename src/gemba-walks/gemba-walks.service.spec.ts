@@ -185,14 +185,12 @@ describe('GembaWalksService', () => {
       );
     });
 
-    it('una planta ajena responde 403', async () => {
+    it('una planta ajena responde 404', async () => {
       await expect(
         as(observer, () =>
           service.findAvailableEvents({ manufacturingPlantId: 2 }),
         ),
-      ).rejects.toThrow(
-        new ForbiddenException('No tienes acceso a la planta seleccionada'),
-      );
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('una planta inactiva o inexistente responde 404', async () => {
@@ -254,7 +252,7 @@ describe('GembaWalksService', () => {
       );
     });
 
-    it('un evento de otra planta responde 403', async () => {
+    it('un evento de otra planta responde 404', async () => {
       calendars.findOne.mockResolvedValue(
         event({
           gembaWalkZone: {
@@ -264,7 +262,7 @@ describe('GembaWalksService', () => {
         }),
       );
 
-      await expect(start()).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(start()).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('un evento de otro día responde 400', async () => {
@@ -581,10 +579,10 @@ describe('GembaWalksService', () => {
       expect(where().gembaWalkCalendar.scheduledAt.type).toBe(type);
     });
 
-    it('una planta ajena responde 403', async () => {
+    it('una planta ajena responde 404', async () => {
       await expect(
         as(observer, () => service.findAll({ manufacturingPlantId: 2 })),
-      ).rejects.toBeInstanceOf(ForbiddenException);
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('paginado: skip/take y total; limit -1 devuelve todo', async () => {
@@ -651,7 +649,7 @@ describe('GembaWalksService', () => {
       );
     });
 
-    it('el de otra planta responde 403', async () => {
+    it('el de otra planta responde 404', async () => {
       walks.findOne.mockResolvedValue({
         id: 70,
         gembaWalkCalendar: event({
@@ -663,7 +661,7 @@ describe('GembaWalksService', () => {
       } as never);
 
       await expect(as(admin, () => service.findOne(70))).rejects.toBeInstanceOf(
-        ForbiddenException,
+        NotFoundException,
       );
     });
   });

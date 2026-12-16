@@ -1,10 +1,10 @@
 import { Controller, Post, Body, Res, UseGuards } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
-import { parseCookie } from 'cookie';
 import type { Response } from 'express';
 
 import { AuthService } from './auth.service.js';
+import { CheckTokenRestorePasswordDto } from './dto/check-token-restore-password.dto.js';
 import { LoginAuthDto } from './dto/login-auth.dto.js';
 import { RestorePasswordDto } from './dto/restore-password.dto.js';
 import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
@@ -23,12 +23,10 @@ export class AuthController {
   @Throttle(LOGIN_LIMIT)
   async login(@Body() loginAuthDto: LoginAuthDto, @Res() response: Response) {
     const cookies = await this.authService.login(loginAuthDto);
-    // La cookie de sesión es la última (antes puede ir la que borra la anterior).
-    const token = parseCookie(cookies[cookies.length - 1]).token || '';
 
     response.setHeader('Set-Cookie', cookies);
 
-    return response.json({ message: 'Inicio de sesión correctamente.', token });
+    return response.json({ message: 'Inicio de sesión correctamente.' });
   }
 
   @Post('/login-restore-password')
@@ -40,11 +38,10 @@ export class AuthController {
   ) {
     const cookies =
       await this.authService.loginRestorePassword(restorePasswordDto);
-    const token = parseCookie(cookies[cookies.length - 1]).token || '';
 
     response.setHeader('Set-Cookie', cookies);
 
-    return response.json({ message: 'Inicio de sesión correctamente.', token });
+    return response.json({ message: 'Inicio de sesión correctamente.' });
   }
 
   @Post('/forgot-password')
@@ -88,7 +85,7 @@ export class AuthController {
   // contraseña (login-restore-password) sí tiene límite y llega con la IP
   // real del navegador.
   @Post('/check-token-restore-password')
-  checkTokenRestorePassword(@Body('token') token: string) {
+  checkTokenRestorePassword(@Body() { token }: CheckTokenRestorePasswordDto) {
     return this.authService.checkTokenRestorePassword(token);
   }
 }

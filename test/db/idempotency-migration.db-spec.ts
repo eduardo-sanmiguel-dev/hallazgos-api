@@ -6,6 +6,7 @@
 import { type DataSource, type QueryRunner } from 'typeorm';
 
 import { CreateIdempotencyKeys1792900000000 } from '../../src/migrations/1792900000000-create-idempotency-keys.js';
+import { AddPayloadHashToIdempotencyKey1794600000000 } from '../../src/migrations/1794600000000-add-payload-hash-to-idempotency-key.js';
 import { createTestDataSource, recreateTestSchema } from './test-database.js';
 
 const columnsOf = (queryRunner: QueryRunner, schema: string) =>
@@ -21,6 +22,8 @@ describe('Migración: tabla idempotency_key', () => {
   let dataSource: DataSource;
   let queryRunner: QueryRunner;
   const migration = new CreateIdempotencyKeys1792900000000();
+  const payloadHashMigration =
+    new AddPayloadHashToIdempotencyKey1794600000000();
 
   beforeAll(async () => {
     await recreateTestSchema();
@@ -46,6 +49,9 @@ describe('Migración: tabla idempotency_key', () => {
 
   it('crea la tabla con las mismas columnas que la entidad', async () => {
     await migration.up(queryRunner);
+    await payloadHashMigration.up(queryRunner);
+    // Idempotente: volver a ejecutarla no falla.
+    await payloadHashMigration.up(queryRunner);
 
     // "public" la crea la entidad (synchronize) en el esquema de pruebas.
     expect(await columnsOf(queryRunner, 'migration_test')).toEqual(
@@ -73,8 +79,15 @@ describe('Migración: tabla idempotency_key', () => {
     );
   });
 
-  it('down borra la tabla', async () => {
+  it('down borra la columna payload_hash y la tabla', async () => {
     await migration.up(queryRunner);
+    await payloadHashMigration.up(queryRunner);
+    await payloadHashMigration.down(queryRunner);
+    expect(
+      (await columnsOf(queryRunner, 'migration_test')).some(
+        ({ column_name }) => column_name === 'payload_hash',
+      ),
+    ).toBe(false);
     await migration.down(queryRunner);
 
     expect(await columnsOf(queryRunner, 'migration_test')).toEqual([]);

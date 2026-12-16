@@ -54,6 +54,7 @@ export interface Notification {
 export class MailDeliveryService {
   private readonly logger = new Logger('MailWorker');
   private lastCleanup = 0;
+  private lastRetention = 0;
   constructor(
     private readonly db: DataSource,
     private readonly config: ConfigService,
@@ -96,16 +97,20 @@ export class MailDeliveryService {
     await this.db
       .query(`UPDATE email_attempts a SET result='uncertain',category='worker_interrupted'
       FROM email_notifications n WHERE a.notification_id=n.id AND n.status='uncertain' AND a.result='sending'`);
-    // Payloads contain PII/tokens; retain only unresolved ones and purge old audit rows.
-    await this.db.query(
-      `UPDATE email_notifications SET payload=NULL WHERE status IN ('cancelled','expired','accepted') AND payload IS NOT NULL`,
-    );
-    await this.db.query(
-      `DELETE FROM email_attempts WHERE created_at < now()-interval '30 days'`,
-    );
-    await this.db.query(
-      `DELETE FROM email_notifications WHERE status IN ('accepted','expired','cancelled') AND updated_at < now()-interval '90 days'`,
-    );
+    // Payloads contain PII/tokens; retain only unresolved ones and purge old
+    // audit rows once per hour (instead of every 5 s poll).
+    if (Date.now() - this.lastRetention > 3_600_000) {
+      await this.db.query(
+        `UPDATE email_notifications SET payload=NULL WHERE status IN ('cancelled','expired','accepted') AND payload IS NOT NULL`,
+      );
+      await this.db.query(
+        `DELETE FROM email_attempts WHERE created_at < now()-interval '30 days'`,
+      );
+      await this.db.query(
+        `DELETE FROM email_notifications WHERE status IN ('accepted','expired','cancelled') AND updated_at < now()-interval '90 days'`,
+      );
+      this.lastRetention = Date.now();
+    }
     if (Date.now() - this.lastCleanup > 86_400_000) {
       await this.cleanupAttachments().catch(() =>
         this.event('mail_attachment_cleanup_failed', {}, true),
@@ -147,59 +152,64 @@ export class MailDeliveryService {
     const root = resolve(
       this.config.get<string>('MAIL_OUTBOX_DIR') || 'var/mail-outbox/blobs',
     );
-    await this.db.transaction(async (manager) => {
+    // Leer filas con payload bajo una transacción breve: nunca retener el
+    // advisory lock ni la conexión DB durante el descifrado y el I/O de disco.
+    const rows = await this.db.transaction(async (manager) => {
       const [lock] = await manager.query(
         'SELECT pg_try_advisory_xact_lock(722,1) AS acquired',
       );
-      if (!lock.acquired) return;
-      const referenced = new Set<string>();
-      const key = encryptionKey(this.config.get<string>('MAIL_OUTBOX_KEY'));
-      // Decrypt every retained payload before deleting anything. A wrong key aborts cleanup safely.
-      // Excepción: una fila que el worker ya marcó dead/payload_invalid no se
-      // puede descifrar ni enviar, y conserva su payload para siempre; si
-      // abortara aquí, una sola fila corrupta detendría la limpieza para
-      // siempre y los blobs crecerían sin límite.
-      let skipped = 0;
-      for (const row of await manager.query(
+      if (!lock.acquired) return null;
+      return manager.query(
         `SELECT payload,(status='dead' AND last_error_category='payload_invalid') AS invalid
         FROM email_notifications WHERE payload IS NOT NULL`,
-      )) {
-        let options: ISendMailOptions;
-        try {
-          options = unseal<ISendMailOptions>(row.payload, key);
-        } catch (error) {
-          if (!row.invalid) throw error;
-          skipped++;
-          continue;
-        }
-        for (const attachment of (options.attachments ?? []) as {
-          path?: string;
-        }[]) {
-          if (attachment.path) referenced.add(resolve(attachment.path));
-        }
-      }
-      if (skipped)
-        this.event('mail_attachment_cleanup_skipped_invalid', {
-          count: skipped,
-        });
-      let names: string[];
-      try {
-        names = await readdir(root);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-        throw error;
-      }
-      for (const name of names) {
-        // Only our direct blob children and abandoned temporary files are eligible.
-        if (!/^(?:[a-f0-9]{64}|[a-f0-9-]{36}\.tmp)$/.test(name)) continue;
-        const path = join(root, name);
-        if (
-          !referenced.has(path) &&
-          (await stat(path)).mtimeMs < Date.now() - 86_400_000
-        )
-          await unlink(path);
-      }
+      ) as Promise<{ payload: string; invalid?: boolean }[]>;
     });
+    if (!rows) return;
+
+    const referenced = new Set<string>();
+    const key = encryptionKey(this.config.get<string>('MAIL_OUTBOX_KEY'));
+    // Decrypt every retained payload before deleting anything. A wrong key aborts cleanup safely.
+    // Excepción: una fila que el worker ya marcó dead/payload_invalid no se
+    // puede descifrar ni enviar, y conserva su payload para siempre; si
+    // abortara aquí, una sola fila corrupta detendría la limpieza para
+    // siempre y los blobs crecerían sin límite.
+    let skipped = 0;
+    for (const row of rows) {
+      let options: ISendMailOptions;
+      try {
+        options = unseal<ISendMailOptions>(row.payload, key);
+      } catch (error) {
+        if (!row.invalid) throw error;
+        skipped++;
+        continue;
+      }
+      for (const attachment of (options.attachments ?? []) as {
+        path?: string;
+      }[]) {
+        if (attachment.path) referenced.add(resolve(attachment.path));
+      }
+    }
+    if (skipped)
+      this.event('mail_attachment_cleanup_skipped_invalid', {
+        count: skipped,
+      });
+    let names: string[];
+    try {
+      names = await readdir(root);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    for (const name of names) {
+      // Only our direct blob children and abandoned temporary files are eligible.
+      if (!/^(?:[a-f0-9]{64}|[a-f0-9-]{36}\.tmp)$/.test(name)) continue;
+      const path = join(root, name);
+      if (
+        !referenced.has(path) &&
+        (await stat(path)).mtimeMs < Date.now() - 86_400_000
+      )
+        await unlink(path);
+    }
   }
 
   async due(): Promise<{ id: string; priority: number }[]> {

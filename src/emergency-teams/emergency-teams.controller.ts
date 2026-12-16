@@ -5,6 +5,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
   UseGuards,
@@ -38,22 +39,22 @@ export class EmergencyTeamsController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.emergencyTeamsService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.emergencyTeamsService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateEmergencyTeamDto: UpdateEmergencyTeamDto,
   ) {
-    return this.emergencyTeamsService.update(+id, updateEmergencyTeamDto);
+    return this.emergencyTeamsService.update(id, updateEmergencyTeamDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.emergencyTeamsService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.emergencyTeamsService.remove(id);
   }
 }

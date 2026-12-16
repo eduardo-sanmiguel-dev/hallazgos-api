@@ -200,8 +200,12 @@ describe('EquipmentsService', () => {
       expect(equipments.save).toHaveBeenCalledWith(
         expect.objectContaining({
           name: 'Casco nuevo',
+          manufacturingPlant: { id: 1 },
           updatedBy: expect.objectContaining({ id: user.id }),
         }),
+      );
+      expect(equipments.save.mock.calls[0][0]).not.toHaveProperty(
+        'manufacturingPlantId',
       );
       expect(costHistory.save).toHaveBeenCalledWith(
         expect.objectContaining({ price: 150 }),
@@ -244,12 +248,6 @@ describe('EquipmentsService', () => {
         NotFoundException,
       );
       expect(equipments.save).not.toHaveBeenCalled();
-    });
-  });
-
-  it('seed solo responde el mensaje de carga', async () => {
-    await expect(service.seed()).resolves.toEqual({
-      message: 'Carga inicial de equipos completada.',
     });
   });
 });

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, ParseIntPipe, Query } from '@nestjs/common';
 
 import {
   CreateGembaWalkDto,
@@ -55,7 +55,7 @@ export class GembaWalksController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.gembaWalksService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.gembaWalksService.findOne(id);
   }
 }

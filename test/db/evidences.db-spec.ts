@@ -615,8 +615,8 @@ describe('E2E: hallazgos', () => {
         'evidence_responsibles_user',
         '"comments"',
       ];
-      const emails = (list: { email: string }[]) =>
-        list.map(({ email }) => email).sort();
+      const names = (list: { name: string }[]) =>
+        list.map(({ name }) => name).sort();
 
       let page;
       const queries = await recordQueries(async () => {
@@ -633,18 +633,21 @@ describe('E2E: hallazgos', () => {
         ).toBeLessThanOrEqual(1);
       const [row] = page.body.data;
       expect(row.id).toBe(evidence.id);
-      expect(emails(row.supervisors)).toEqual(
-        emails([users.general, users.supervisor]),
+      expect(names(row.supervisors)).toEqual(
+        names([users.general, users.supervisor]),
       );
-      expect(emails(row.responsibles)).toEqual(
-        emails([users.general, users.supervisor]),
+      expect(row.supervisors[0]).not.toHaveProperty('email');
+      expect(names(row.responsibles)).toEqual(
+        names([users.general, users.supervisor]),
       );
+      expect(row.responsibles[0]).not.toHaveProperty('email');
       expect(
-        row.comments.map(({ comment, user }) => [comment, user.email]),
+        row.comments.map(({ comment, user }) => [comment, user.name]),
       ).toEqual([
-        ['Primero', users.general.email],
-        ['Segundo', users.supervisor.email],
+        ['Primero', users.general.name],
+        ['Segundo', users.supervisor.name],
       ]);
+      expect(row.comments[0].user).not.toHaveProperty('email');
 
       // Con filtro de responsable, la columna trae solo ese (como antes).
       const filtered = await e2e
@@ -656,9 +659,7 @@ describe('E2E: hallazgos', () => {
         .expect(200);
       const [filteredRow] = filtered.body.data;
       expect(filteredRow.id).toBe(evidence.id);
-      expect(emails(filteredRow.responsibles)).toEqual([
-        users.supervisor.email,
-      ]);
+      expect(names(filteredRow.responsibles)).toEqual([users.supervisor.name]);
       expect(filteredRow.supervisors).toHaveLength(2);
     });
 

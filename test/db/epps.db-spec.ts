@@ -82,7 +82,7 @@ describe('E2E: EPP y equipos', () => {
       .call(
         'get',
         '/epps?manufacturingPlantId=1&page=1&limit=10',
-        e2e.tokens.general,
+        eppUser,
       )
       .expect(200);
 
@@ -99,7 +99,7 @@ describe('E2E: EPP y equipos', () => {
       .call(
         'get',
         '/epps?manufacturingPlantId=1&page=1&limit=10&withHistory=false',
-        e2e.tokens.general,
+        eppUser,
       )
       .expect(200);
 
@@ -116,7 +116,7 @@ describe('E2E: EPP y equipos', () => {
       .call(
         'get',
         `/epps/employees/${employee.id}/history?manufacturingPlantId=1`,
-        e2e.tokens.general,
+        eppUser,
       )
       .expect(200);
 
@@ -164,7 +164,7 @@ describe('E2E: EPP y equipos', () => {
             .call(
               'get',
               `/epps?manufacturingPlantId=1&page=${page}&limit=1&withHistory=false`,
-              e2e.tokens.general,
+              eppUser,
             )
             .expect(200));
         });
@@ -190,7 +190,7 @@ describe('E2E: EPP y equipos', () => {
       .call(
         'get',
         `/epps/validate-delivery-frequency?equipmentId=${casco.id}&employeeId=${employee.id}`,
-        e2e.tokens.general,
+        eppUser,
       )
       .expect(200);
 
@@ -281,7 +281,7 @@ describe('E2E: EPP y equipos', () => {
       .call(
         'get',
         `/epps/download/file/${employee.id}?timeZone=America/Mexico_City`,
-        e2e.tokens.general,
+        eppUser,
       )
       .expect(200);
 
@@ -296,14 +296,14 @@ describe('E2E: EPP y equipos', () => {
         .call(
           'get',
           `/epps/employees/${employeeColombia.id}/history?manufacturingPlantId=1`,
-          e2e.tokens.general,
+          eppUser,
         )
         .expect(404);
       await e2e
         .call(
           'get',
           `/epps/employees/${employee.id}/history?manufacturingPlantId=2`,
-          e2e.tokens.general,
+          eppUser,
         )
         .expect(404);
     });
@@ -350,11 +350,14 @@ describe('E2E: EPP y equipos', () => {
         .expect(404);
     });
 
-    it('la lista de otra planta responde 404 y sin planta 400', async () => {
+    it('la lista de otra planta responde 404 y sin planta 400 (sin permiso EPP responde 403)', async () => {
       await e2e
-        .call('get', '/epps?manufacturingPlantId=2&page=1', e2e.tokens.general)
+        .call('get', '/epps?manufacturingPlantId=1&page=1', e2e.tokens.general)
+        .expect(403);
+      await e2e
+        .call('get', '/epps?manufacturingPlantId=2&page=1', eppUser)
         .expect(404);
-      await e2e.call('get', '/epps?page=1', e2e.tokens.general).expect(400);
+      await e2e.call('get', '/epps?page=1', eppUser).expect(400);
     });
 
     it('descargar el formato de un empleado de otra planta o sin EPP responde 404', async () => {
@@ -362,14 +365,14 @@ describe('E2E: EPP y equipos', () => {
         .call(
           'get',
           `/epps/download/file/${employeeColombia.id}`,
-          e2e.tokens.general,
+          eppUser,
         )
         .expect(404);
       await e2e
         .call(
           'get',
           `/epps/download/file/${employeeColombia.id}`,
-          e2e.tokens.generalColombia,
+          e2e.tokens.admin,
         )
         .expect(404, /no tiene EPP registrados/);
     });

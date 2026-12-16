@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
 } from '@nestjs/common';
 import { CieDiagnosesService } from './cie-diagnoses.service.js';
@@ -29,22 +30,22 @@ export class CieDiagnosesController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.cieDiagnosesService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.cieDiagnosesService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateCieDiagnosisDto: UpdateCieDiagnosisDto,
   ) {
-    return this.cieDiagnosesService.update(+id, updateCieDiagnosisDto);
+    return this.cieDiagnosesService.update(id, updateCieDiagnosisDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.cieDiagnosesService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.cieDiagnosesService.remove(id);
   }
 }

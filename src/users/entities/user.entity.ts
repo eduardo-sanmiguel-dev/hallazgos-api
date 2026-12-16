@@ -100,7 +100,7 @@ export class User {
   @OneToMany(() => Ciael, (ciael) => ciael.areaLeader)
   ciaelsAreaLeader: Relation<Ciael[]>;
 
-  @OneToMany(() => Ciael, (ciael) => ciael.areaLeader)
+  @OneToMany(() => Ciael, (ciael) => ciael.manager)
   ciaelsAreaManager: Relation<Ciael[]>;
 
   @BeforeInsert()

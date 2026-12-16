@@ -15,12 +15,15 @@ export interface WorkerPoolOptions {
   maxQueue: number;
   /** Límite de memoria por hilo: si lo pasa, muere el hilo, no la API. */
   resourceLimits?: ResourceLimits;
+  /** Tiempo máximo por tarea (ms): si se excede, se termina el hilo colgado. */
+  taskTimeoutMs?: number;
 }
 
 interface Task<O> {
   input: unknown;
   resolve: (result: O) => void;
   reject: (error: Error) => void;
+  timer?: NodeJS.Timeout;
 }
 
 /**
@@ -69,7 +72,10 @@ export class WorkerPool<I, O> {
     this.closed = true;
     const error = new Error('El pool está cerrado');
     for (const task of this.queue.splice(0)) task.reject(error);
-    for (const task of this.running.values()) task.reject(error);
+    for (const task of this.running.values()) {
+      clearTimeout(task.timer);
+      task.reject(error);
+    }
     this.running.clear();
     const workers = [...this.workers];
     this.workers.clear();
@@ -90,6 +96,13 @@ export class WorkerPool<I, O> {
         (this.workers.size < this.options.size ? this.spawn() : undefined);
       if (!worker) return;
       const task = this.queue.shift();
+      if (this.options.taskTimeoutMs) {
+        task.timer = setTimeout(() => {
+          this.discard(worker, new Error('La tarea excedió el tiempo límite'));
+          void worker.terminate();
+        }, this.options.taskTimeoutMs);
+        task.timer.unref();
+      }
       this.running.set(worker, task);
       worker.postMessage(task.input);
     }
@@ -103,6 +116,7 @@ export class WorkerPool<I, O> {
     this.workers.add(worker);
     worker.on('message', (reply: WorkerReply<O>) => {
       const task = this.running.get(worker);
+      clearTimeout(task.timer);
       this.running.delete(worker);
       this.idle.push(worker);
       if (reply.error !== undefined) task.reject(new Error(reply.error));
@@ -116,13 +130,16 @@ export class WorkerPool<I, O> {
     return worker;
   }
 
-  /** Saca del pool un hilo muerto; falla su tarea y sigue con la cola. */
+  /** Saca del pool un hilo muerto o colgado; falla su tarea y sigue con la cola. */
   private discard(worker: Worker, error: Error) {
-    // 'error' y 'exit' llegan los dos; también tras close().
+    // 'error' y 'exit' llegan los dos; también tras close() o timeout.
     if (!this.workers.delete(worker)) return;
+    worker.removeAllListeners('message');
     const index = this.idle.indexOf(worker);
     if (index >= 0) this.idle.splice(index, 1);
-    this.running.get(worker)?.reject(error);
+    const task = this.running.get(worker);
+    clearTimeout(task?.timer);
+    task?.reject(error);
     this.running.delete(worker);
     this.dispatch();
   }

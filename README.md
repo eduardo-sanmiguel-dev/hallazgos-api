@@ -47,6 +47,7 @@ validan con Joi al arrancar: si falta una obligatoria, la API no inicia.
 | `JWT_SECRET_KEY`                                              | Sí       | Firma de los tokens de sesión.                                                                              |
 | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | Sí       | PostgreSQL.                                                                                                 |
 | `DB_POOL_MAX` / `DB_POOL_MIN` / `DB_POOL_IDLE_MS`             | No       | Pool de conexiones: 10 / 2 / 300000 ms.                                                                     |
+| `DB_STATEMENT_TIMEOUT_MS`                                     | No       | Límite por sentencia SQL en PostgreSQL (30000 ms por defecto; `0` lo desactiva).                            |
 | `MAIL_HOST`, `MAIL_USER`, `MAIL_PASSWORD`                     | Sí       | SMTP.                                                                                                       |
 | `MAIL_PORT`                                                   | No       | Puerto SMTP (587).                                                                                          |
 | `MAIL_OUTBOX_KEY`                                             | En prod. | Cifra los correos guardados; mínimo 32 caracteres y **no debe cambiar**.                                    |
@@ -80,7 +81,8 @@ validan con Joi al arrancar: si falta una obligatoria, la API no inicia.
   registro de otra planta responde 404, como si no existiera.
 - **Idempotencia:** las acciones marcadas con `@Idempotent()` aceptan la cabecera
   `Idempotency-Key`; un reintento con la misma clave devuelve la respuesta
-  original en lugar de duplicar el registro.
+  original en lugar de duplicar el registro, y reutilizar la clave con otra ruta
+  o un payload JSON distinto responde 422 (`IDEMPOTENCY_KEY_MISMATCH`).
 - **Correos:** se guardan cifrados en la misma transacción que el cambio (outbox)
   y los envía `mail-worker` mediante BullMQ. Si falla el correo, el cambio no se
   pierde ni se duplica. Una foto que falte en disco no bloquea el correo.
@@ -106,7 +108,8 @@ validan con Joi al arrancar: si falta una obligatoria, la API no inicia.
   (PDF real, hasta 30 MB; en el servidor nginx permite 31 MB solo en esa ruta).
   La descarga exige sesión y que la HDS esté en el catálogo.
 - **Pool de PostgreSQL:** conexiones de larga vida (`config/db-pool.config.ts`),
-  identificadas como `comportarte-api` en `pg_stat_activity`.
+  identificadas como `comportarte-api` en `pg_stat_activity`, con
+  `statement_timeout` de 30 s por defecto (`DB_STATEMENT_TIMEOUT_MS`).
 
 Estructura: un módulo de Nest por dominio en `src/<módulo>/`
 (controller, service, `entities/`, `dto/` y sus `*.spec.ts`). Lo compartido está

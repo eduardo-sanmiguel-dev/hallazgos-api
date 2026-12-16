@@ -89,7 +89,6 @@ const CATALOGS: Catalog[] = [
     controller: AssociatedTasksController,
     entity: AssociatedTask,
     list: 'byPlant',
-    createDoesNotSave: true,
   },
   {
     path: '/machines',

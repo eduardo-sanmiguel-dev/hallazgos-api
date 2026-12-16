@@ -414,6 +414,27 @@ describe('EppsService', () => {
         /^EPP_.*\.xlsx$/,
       );
     });
+
+    it('en petición HTTP filtra las plantas del empleado por las del usuario', async () => {
+      employees.findOne.mockResolvedValue({
+        code: 123,
+        name: 'Ana Pérez',
+        position: { name: 'Operador' },
+        manufacturingPlants: [
+          { id: 2, name: 'Manizales' },
+          { id: 1, name: 'Tepotzotlán' },
+        ],
+      } as never);
+
+      const name = await as(() =>
+        service.getDownloadFileName(7, 'America/Bogota'),
+      );
+
+      expect(name).toMatch(
+        /^EPP_Tepotzotlan_123_AnaPerez_Operador_\d{4}-\d{2}-\d{2}_\d{4}_UTC-05\.xlsx$/,
+      );
+      expect(name).not.toContain('Manizales');
+    });
   });
 
   describe('historial', () => {
@@ -691,15 +712,6 @@ describe('EppsService', () => {
         new NotFoundException('Entrega de EPP #50 no encontrada.'),
       );
     });
-  });
-
-  it('update y remove son stubs sin acceso a datos', () => {
-    expect(service.update(5, {} as never)).toEqual({
-      id: 5,
-      updateEppDto: {},
-    });
-    expect(service.remove(5)).toContain('#5');
-    expect(epps.save).not.toHaveBeenCalled();
   });
 
   describe('removeHistory', () => {

@@ -1,5 +1,3 @@
-import { UseGuards } from '@nestjs/common';
-import { AdminGuard } from '../shared/guards/admin.guard.js';
 import {
   Controller,
   Get,
@@ -7,10 +5,14 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 
+import { AdminGuard } from '../shared/guards/admin.guard.js';
+import { RequestContextService } from '../shared/services/request-context.service.js';
 import { CreateAreaDto, QueryAreaDto, UpdateAreaDto } from './dto/index.js';
 import { AreasService } from './areas.service.js';
 import { CacheService } from '../shared/cache/cache.service.js';
@@ -21,6 +23,7 @@ export class AreasController {
   constructor(
     private readonly areasService: AreasService,
     private readonly cache: CacheService,
+    private readonly requestContext: RequestContextService,
   ) {}
 
   @Post()
@@ -31,26 +34,33 @@ export class AreasController {
 
   @Get()
   findAll(@Query() queryAreaDto: QueryAreaDto) {
-    // Igual para todos los usuarios: caché compartido (ver cachedCatalog).
-    return cachedCatalog(this.cache, 'areas', queryAreaDto, () =>
-      this.areasService.findAll(queryAreaDto),
+    // Aislado por las plantas del usuario: la llave de caché incluye su alcance.
+    return cachedCatalog(
+      this.cache,
+      'areas',
+      queryAreaDto,
+      () => this.areasService.findAll(queryAreaDto),
+      this.requestContext.sortedManufacturingPlantIds,
     );
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.areasService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.areasService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
-  update(@Param('id') id: string, @Body() updateAreaDto: UpdateAreaDto) {
-    return this.areasService.update(+id, updateAreaDto);
+  update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() updateAreaDto: UpdateAreaDto,
+  ) {
+    return this.areasService.update(id, updateAreaDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.areasService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.areasService.remove(id);
   }
 }

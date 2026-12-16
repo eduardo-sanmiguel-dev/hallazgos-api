@@ -37,6 +37,14 @@ describe('SafetyDataFilesService', () => {
     files.save.mockImplementation(
       async (data) => ({ id: 7, ...data }) as never,
     );
+    Object.assign(files, {
+      manager: {
+        transaction: jest.fn(
+          async (work: (manager: unknown) => Promise<unknown>) =>
+            work({ getRepository: () => files }),
+        ),
+      },
+    });
   });
 
   afterEach(() => {
@@ -97,7 +105,8 @@ describe('SafetyDataFilesService', () => {
       expect(files.save).not.toHaveBeenCalled();
     });
 
-    it('si otra subida ganó la carrera (unique), borra el PDF y responde 409', async () => {
+    it('si otra subida ganó la carrera (unique), responde 409 y conserva el PDF ganador', async () => {
+      writeFileSync(join(dir, 'ACEITE.pdf'), '%PDF-1.4 ganador');
       files.exists.mockResolvedValue(false);
       files.save.mockRejectedValue(
         Object.assign(new Error('dup'), { code: '23505' }),
@@ -106,15 +115,14 @@ describe('SafetyDataFilesService', () => {
       await expect(service.upload(uploaded('ACEITE.pdf'))).rejects.toThrow(
         ConflictException,
       );
-      expect(existsSync(join(dir, 'ACEITE.pdf'))).toBe(false);
+      expect(readFileSync(join(dir, 'ACEITE.pdf'), 'utf8')).toBe(
+        '%PDF-1.4 ganador',
+      );
     });
 
-    it('un error inesperado al guardar se propaga (aunque el PDF ya no esté)', async () => {
+    it('un error inesperado al guardar se propaga sin mover el PDF', async () => {
       files.exists.mockResolvedValue(false);
-      files.save.mockImplementation(async () => {
-        rmSync(join(dir, 'ACEITE.pdf'));
-        throw new Error('BD caída');
-      });
+      files.save.mockRejectedValue(new Error('BD caída'));
 
       await expect(service.upload(uploaded('ACEITE.pdf'))).rejects.toThrow(
         'BD caída',

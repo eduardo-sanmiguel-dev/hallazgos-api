@@ -11,6 +11,7 @@ import {
   SetMetadata,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants.js';
 import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
@@ -60,6 +61,31 @@ const drainRequest = (req: Request) =>
         req.resume();
       });
 
+const stableJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const entries = Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+};
+
+/**
+ * SHA-256 determinista del cuerpo JSON ya parseado por Express. En subidas
+ * multipart (Multer aún no ha leído el stream aquí) devuelve null para no
+ * consumir el cuerpo antes del interceptor de archivos.
+ */
+const hashRequestPayload = (req: Request): string | null => {
+  const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+  if (contentType.startsWith('multipart/form-data')) return null;
+  if (req.body === undefined || req.body === null) return null;
+  return createHash('sha256').update(stableJson(req.body)).digest('hex');
+};
+
 /** Estatus con el que terminaría el error (4xx: no se guardó nada). */
 const statusOf = (error: unknown) => {
   if (error instanceof HttpException) return error.getStatus();
@@ -105,7 +131,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
     }
 
     const route = `${req.method} ${req.originalUrl.split('?')[0]}`;
-    const claim = await this.idempotency.claim(userId, key, route);
+    const payloadHash = hashRequestPayload(req);
+    const claim = await this.idempotency.claim(userId, key, route, payloadHash);
 
     if (claim.kind !== 'new') {
       await drainRequest(req);

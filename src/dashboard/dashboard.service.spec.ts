@@ -1021,27 +1021,28 @@ describe('DashboardService: reglas y resultados de reportes', () => {
       [2, 4],
     ]);
   });
-  it('meses de hallazgos traduce etiquetas y rellena ausencias por planta', async () => {
-    query
-      .mockResolvedValueOnce([{ mon: 'Jan' }, { mon: 'Feb' }, { mon: 'Mar' }])
-      // Todos los meses en una sola consulta (antes, una por mes).
-      .mockResolvedValueOnce([
-        { mon: 'Jan', name: 'México', total: '3' },
-        { mon: 'Feb', name: 'Colombia', total: '4' },
-      ]);
+  it('meses de hallazgos traduce etiquetas y rellena ausencias por planta en una sola consulta indexable', async () => {
+    query.mockResolvedValueOnce([
+      { mon: 'Jan', name: 'México', total: '3' },
+      { mon: 'Feb', name: 'Colombia', total: '4' },
+    ]);
     expect(await as(() => service.findAllEvidencesByMonth(2026))).toEqual({
-      categories: ['Ene', 'Feb', 'Mar'],
+      categories: ['Ene', 'Feb'],
       series: [
-        { name: 'México', data: [3, 0, 0] },
-        { name: 'Colombia', data: [0, 4, 0] },
+        { name: 'México', data: [3, 0] },
+        { name: 'Colombia', data: [0, 4] },
       ],
     });
-    expect(query).toHaveBeenCalledTimes(2);
-    // Año y plantas como parámetros, nunca dentro del SQL.
-    for (const [sql, params] of query.mock.calls) {
-      expect(params).toEqual([2026, [1, 2]]);
-      expect(sql).not.toContain('2026');
-    }
+    expect(query).toHaveBeenCalledTimes(1);
+    const [sql, params] = query.mock.calls[0];
+    expect(params).toEqual([
+      new Date('2026-01-01T00:00:00.000Z'),
+      new Date('2027-01-01T00:00:00.000Z'),
+      [1, 2],
+    ]);
+    expect(sql).toContain('evidence."createdAt" >= $1');
+    expect(sql).toContain('evidence."createdAt" < $2');
+    expect(sql).not.toContain('date_part');
   });
   it('accidentes por mes: el año va como parámetro (sin año, el actual)', async () => {
     query.mockResolvedValue([{ mes: 3, anio: 2026, accidentes: 1 }]);
@@ -1057,19 +1058,35 @@ describe('DashboardService: reglas y resultados de reportes', () => {
     );
     expect(query.mock.calls[0][0]).not.toContain('2025');
   });
-  it('conserva etiquetas desconocidas sin datos anuales', async () => {
-    query
-      .mockResolvedValueOnce([{ mon: 'Otro' }])
-      .mockResolvedValueOnce([{ mon: 'Otro', name: 'México', total: '2' }]);
+  it('conserva etiquetas desconocidas sin datos anuales y usa el año en curso por defecto', async () => {
+    query.mockResolvedValueOnce([{ mon: 'Otro', name: 'México', total: '2' }]);
+    const currentYear = new Date().getUTCFullYear();
     expect(await as(() => service.findAllEvidencesByMonth())).toEqual({
       categories: ['Otro'],
       series: [{ name: 'México', data: [2] }],
     });
-    // Sin año: null y la base usa el año en curso.
-    expect(query.mock.calls[0][1]).toEqual([null, [1, 2]]);
-    expect(query.mock.calls[0][0]).toContain(
-      "COALESCE( $1::double precision, date_part( 'year', CURRENT_DATE ) )",
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][1]).toEqual([
+      new Date(Date.UTC(currentYear, 0, 1)),
+      new Date(Date.UTC(currentYear + 1, 0, 1)),
+      [1, 2],
+    ]);
+  });
+
+  it('plantTimeZone lee timeZone en memoria desde requestContext sin consultar PostgreSQL', async () => {
+    const userWithTz = buildUser({
+      manufacturingPlants: [
+        { id: 1, name: 'Planta', isActive: true, timeZone: 'America/Bogota' },
+      ] as never,
+    });
+    plants.findOne.mockClear();
+    qb().getRawMany.mockResolvedValue([]);
+
+    await runAsUser(userWithTz, () =>
+      service.findStatusByFilters(1, '01/10/2026', '15/10/2026'),
     );
+
+    expect(plants.findOne).not.toHaveBeenCalled();
   });
   it('arma el análisis EPP: gráficas, indicadores a la fecha y precios', async () => {
     for (const n of [1, 3, 4, 8, 9])

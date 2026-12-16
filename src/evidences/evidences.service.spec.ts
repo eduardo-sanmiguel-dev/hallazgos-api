@@ -102,6 +102,8 @@ describe('EvidencesService', () => {
   let usersService: jest.Mocked<UsersService>;
   let mail: jest.Mocked<MailService>;
   let zones: jest.Mocked<ZonesService>;
+  let processes: jest.Mocked<ProcessesService>;
+  let secondaryTypes: jest.Mocked<SecondaryTypesService>;
   let mainTypesService: jest.Mocked<MainTypesService>;
   let logError: jest.SpyInstance;
   let logWarn: jest.SpyInstance;
@@ -151,6 +153,8 @@ describe('EvidencesService', () => {
     mail = testing.get(MailService);
     mail.withOutbox.mockImplementation(async (_manager, work) => work());
     zones = testing.get(ZonesService);
+    processes = testing.get(ProcessesService);
+    secondaryTypes = testing.get(SecondaryTypesService);
     mainTypesService = testing.get(MainTypesService);
 
     plants.findOne.mockResolvedValue(plant);
@@ -159,13 +163,24 @@ describe('EvidencesService', () => {
       name: 'Condición insegura',
       requiresEvidence: true,
     } as never);
-    testing
-      .get(SecondaryTypesService)
-      .findOne.mockResolvedValue({ id: 2 } as never);
-    zones.findOne.mockResolvedValue({ id: 3, name: 'Almacén' } as never);
-    testing.get(ProcessesService).findOne.mockResolvedValue({ id: 4 } as never);
+    secondaryTypes.findOne.mockResolvedValue({
+      id: 2,
+      mainType: { id: 1 },
+    } as never);
+    zones.findOne.mockResolvedValue({
+      id: 3,
+      name: 'Almacén',
+      manufacturingPlant: plant,
+    } as never);
+    processes.findOne.mockResolvedValue({
+      id: 4,
+      manufacturingPlant: plant,
+    } as never);
     usersService.findOne.mockImplementation(async (id) =>
       id === 1 ? devUser : reporter,
+    );
+    usersService.findManyByIds.mockImplementation(async (ids) =>
+      ids.map((id) => (id === 1 ? devUser : reporter)),
     );
     usersService.findSupervisor.mockResolvedValue([supervisor]);
     usersService.findProcesses.mockResolvedValue([responsible]);
@@ -268,6 +283,49 @@ describe('EvidencesService', () => {
         service.create({ ...dto, ...overrides } as never, upload),
       );
     const savedEvidence = () => evidences.save.mock.calls[0][0] as Evidence;
+
+    it('rechaza un tipo secundario que no pertenece a la clasificación', async () => {
+      secondaryTypes.findOne.mockResolvedValue({
+        id: 2,
+        mainType: { id: 99 },
+      } as never);
+
+      await expect(create()).rejects.toThrow(
+        new BadRequestException(
+          'El tipo seleccionado no pertenece a la clasificación indicada',
+        ),
+      );
+      expect(evidences.save).not.toHaveBeenCalled();
+    });
+
+    it('rechaza una zona de otra planta', async () => {
+      zones.findOne.mockResolvedValue({
+        id: 3,
+        name: 'Bodega',
+        manufacturingPlant: otherPlant,
+      } as never);
+
+      await expect(create()).rejects.toThrow(
+        new BadRequestException(
+          'La zona seleccionada no pertenece a la planta indicada',
+        ),
+      );
+      expect(evidences.save).not.toHaveBeenCalled();
+    });
+
+    it('rechaza un proceso de otra planta', async () => {
+      processes.findOne.mockResolvedValue({
+        id: 4,
+        manufacturingPlant: otherPlant,
+      } as never);
+
+      await expect(create()).rejects.toThrow(
+        new BadRequestException(
+          'El proceso seleccionado no pertenece a la planta indicada',
+        ),
+      );
+      expect(evidences.save).not.toHaveBeenCalled();
+    });
 
     it('crea un hallazgo abierto con quien reporta, supervisores y responsables', async () => {
       await expect(create()).resolves.toEqual({ id: 900 });
@@ -654,71 +712,73 @@ describe('EvidencesService', () => {
       ).toEqual([1]);
     });
 
-    it('pagina con skip/take y devuelve el total', async () => {
+    it('pagina ids con QueryBuilder, hidrata con select explícito y devuelve el total', async () => {
       const row = buildEvidence({ id: 5 });
       evidences.count.mockResolvedValue(42);
-      evidences.find.mockResolvedValue([row]);
+      evidences.queryBuilder.getRawMany.mockResolvedValue([{ id: 5 }]);
+      evidences.queryBuilder.getMany.mockResolvedValue([row]);
 
       await expect(findPage(reporter, { page: 3, limit: 10 })).resolves.toEqual(
-        { data: [row], count: 42 },
+        {
+          data: [
+            expect.objectContaining({
+              id: 5,
+              supervisors: [],
+              responsibles: [],
+              comments: [],
+            }),
+          ],
+          count: 42,
+        },
       );
-      expect(evidences.find.mock.calls[0][0]).toMatchObject({
-        skip: 20,
-        take: 10,
-      });
+      expect(evidences.queryBuilder.offset).toHaveBeenCalledWith(20);
+      expect(evidences.queryBuilder.limit).toHaveBeenCalledWith(10);
     });
 
     it('cuenta solo con los filtros, sin las relaciones de la lista', async () => {
       evidences.count.mockResolvedValue(1);
+      evidences.queryBuilder.getRawMany.mockResolvedValue([]);
 
       await findPage(reporter, { status: 'Abierto' });
 
       const [countOptions] = evidences.count.mock.calls[0];
       expect(Object.keys(countOptions)).toEqual(['where']);
-      expect(countOptions.where).toBe(evidences.find.mock.calls[0][0].where);
       expect(evidences.findAndCount).not.toHaveBeenCalled();
     });
 
     describe('colecciones de la página', () => {
-      const COLLECTIONS = ['supervisors', 'responsibles', 'comments'];
-      const collectionCalls = () =>
-        evidences.find.mock.calls.slice(1).map(([options]) => options);
-
       beforeEach(() => {
         evidences.count.mockResolvedValue(2);
-        evidences.find.mockImplementation(async (options) => {
-          const [relation] = (options?.relations ?? []) as string[];
-          if (!COLLECTIONS.includes(relation))
-            return [buildEvidence({ id: 5 }), buildEvidence({ id: 6 })];
-          // Solo el 5 tiene elementos en cada colección.
-          return [buildEvidence({ id: 5, [relation]: [{ id: 9 }] })];
-        });
+        evidences.queryBuilder.getRawMany.mockResolvedValue([
+          { id: 5 },
+          { id: 6 },
+        ]);
+        evidences.queryBuilder.getMany.mockResolvedValue([
+          buildEvidence({ id: 5 }),
+          buildEvidence({ id: 6 }),
+        ]);
+        evidences.query
+          .mockResolvedValueOnce([{ evidenceId: 5, id: 9, name: 'Sup' }])
+          .mockResolvedValueOnce([{ evidenceId: 5, id: 9, name: 'Resp' }])
+          .mockResolvedValueOnce([
+            {
+              evidenceId: 5,
+              id: 9,
+              comment: 'Nota',
+              createdAt: new Date('2026-10-01T00:00:00Z'),
+              userName: 'Ana',
+            },
+          ]);
       });
 
-      it('la página no une colecciones; cada una va en una consulta para toda la página', async () => {
+      it('carga supervisores, responsables y comentarios en paralelo sin releer evidence', async () => {
         const { data } = (await findPage(reporter)) as { data: Evidence[] };
 
-        const [pageOptions] = evidences.find.mock.calls[0];
-        expect(pageOptions.relations).toEqual(
-          expect.arrayContaining(['manufacturingPlant', 'zone.area', 'user']),
-        );
-        for (const relation of COLLECTIONS)
-          expect(pageOptions.relations).not.toContain(relation);
-
-        expect(collectionCalls()).toHaveLength(3);
-        for (const [index, options] of collectionCalls().entries()) {
-          expect(options.relations).toEqual([COLLECTIONS[index]]);
-          expect(operand((options.where as { id: unknown }).id)).toEqual([
-            5, 6,
-          ]);
-          expect(options.where).not.toHaveProperty('responsibles');
-        }
-
-        // El que no tiene elementos queda con colecciones vacías.
+        expect(evidences.query).toHaveBeenCalledTimes(3);
         expect(data[0]).toMatchObject({
-          supervisors: [{ id: 9 }],
-          responsibles: [{ id: 9 }],
-          comments: [{ id: 9 }],
+          supervisors: [{ id: 9, name: 'Sup' }],
+          responsibles: [{ id: 9, name: 'Resp' }],
+          comments: [{ id: 9, comment: 'Nota', user: { name: 'Ana' } }],
         });
         expect(data[1]).toMatchObject({
           supervisors: [],
@@ -730,15 +790,11 @@ describe('EvidencesService', () => {
       it('con filtro de responsables, la columna trae solo esos', async () => {
         await findPage(reporter, { responsible: 300 });
 
-        const [supervisors, responsibles, comments] = collectionCalls();
-        expect(
-          operand(
-            (responsibles.where as { responsibles: { id: unknown } })
-              .responsibles.id,
-          ),
-        ).toEqual([300]);
-        expect(supervisors.where).not.toHaveProperty('responsibles');
-        expect(comments.where).not.toHaveProperty('responsibles');
+        expect(evidences.query).toHaveBeenNthCalledWith(
+          2,
+          expect.stringContaining('evidence_responsibles_user'),
+          [[5, 6], [300]],
+        );
       });
 
       it('sin hallazgos en la página no consulta colecciones', async () => {
@@ -746,18 +802,18 @@ describe('EvidencesService', () => {
 
         await findPage(reporter);
 
-        expect(evidences.find).not.toHaveBeenCalled();
+        expect(evidences.query).not.toHaveBeenCalled();
       });
     });
 
     it('limit -1 devuelve todo sin paginar (con el total)', async () => {
       evidences.count.mockResolvedValue(3);
+      evidences.queryBuilder.getRawMany.mockResolvedValue([]);
 
       await findPage(reporter, { limit: -1 });
 
-      const [options] = evidences.find.mock.calls[0];
-      expect(options).not.toHaveProperty('take');
-      expect(options).not.toHaveProperty('skip');
+      expect(evidences.queryBuilder.limit).not.toHaveBeenCalled();
+      expect(evidences.queryBuilder.offset).not.toHaveBeenCalled();
     });
 
     it('sin página ni límite devuelve la lista completa (descargas)', async () => {
@@ -1195,7 +1251,9 @@ describe('EvidencesService', () => {
           [newResponsible.id, newResponsible],
           [outsider.id, outsider],
         ]);
-        usersService.findOne.mockImplementation(async (id) => users.get(id));
+        usersService.findManyByIds.mockImplementation(async (ids) =>
+          ids.map((id) => users.get(id)),
+        );
       });
 
       const reassign = (user: User, responsibleIds: number[]) =>
@@ -1796,44 +1854,34 @@ describe('EvidencesService', () => {
 
     describe('fechas (DD/MM/YYYY)', () => {
       const createdAt = () => where().createdAt as FindOperator<Date[] | Date>;
-
-      // Raw con la zona de cada planta: una lista puede mezclar plantas de
-      // zonas distintas y cada una tiene su propio "3 de marzo".
       const sqlOf = () => createdAt().getSql('"Evidence"."createdAt"');
-      const plantZone =
-        '(SELECT mp."timeZone" FROM manufacturing_plant mp WHERE mp.id = "Evidence"."manufacturingPlantId")';
 
-      it('inicio y fin: del inicio del primer día al final del último, en la zona de cada planta', async () => {
+      it('inicio y fin: constantes timestamptz indexables en la zona de la planta', async () => {
         await findAll({ startDate: '01/10/2026', endDate: '15/10/2026' });
 
         expect(createdAt().type).toBe('raw');
         expect(sqlOf()).toBe(
-          `"Evidence"."createdAt" >= CAST(:createdFrom AS date)::timestamp AT TIME ZONE ${plantZone}` +
-            ` AND "Evidence"."createdAt" < (CAST(:createdTo AS date) + 1)::timestamp AT TIME ZONE ${plantZone}`,
+          '"Evidence"."createdAt" >= :createdFrom AND "Evidence"."createdAt" < :createdTo',
         );
         expect(createdAt().objectLiteralParameters).toEqual({
-          createdFrom: '2026-10-01',
-          createdTo: '2026-10-15',
+          createdFrom: new Date('2026-10-01T06:00:00.000Z'),
+          createdTo: new Date('2026-10-16T06:00:00.000Z'),
         });
       });
 
-      it('solo inicio: desde ese día', async () => {
+      it('solo inicio: desde ese día en la zona de la planta', async () => {
         await findAll({ startDate: '01/10/2026' });
 
-        expect(sqlOf()).toBe(
-          `"Evidence"."createdAt" >= CAST(:createdFrom AS date)::timestamp AT TIME ZONE ${plantZone}`,
-        );
+        expect(sqlOf()).toBe('"Evidence"."createdAt" >= :createdFrom');
       });
 
-      it('solo fin: hasta el final de ese día', async () => {
+      it('solo fin: hasta el final de ese día en la zona de la planta', async () => {
         await findAll({ endDate: '15/10/2026' });
 
-        expect(sqlOf()).toBe(
-          `"Evidence"."createdAt" < (CAST(:createdTo AS date) + 1)::timestamp AT TIME ZONE ${plantZone}`,
-        );
+        expect(sqlOf()).toBe('"Evidence"."createdAt" < :createdTo');
         expect(createdAt().objectLiteralParameters).toEqual({
           createdFrom: undefined,
-          createdTo: '2026-10-15',
+          createdTo: new Date('2026-10-16T06:00:00.000Z'),
         });
       });
 
@@ -2522,13 +2570,5 @@ describe('EvidencesService', () => {
         'No se pudo enviar el correo de otro del hallazgo #7 a los usuarios de la planta Tepotzotlán: BD caída',
       );
     });
-  });
-
-  it('update es un stub sin acceso a datos', () => {
-    expect(service.update(5, {} as never)).toEqual({
-      id: 5,
-      updateEvidenceDto: {},
-    });
-    expect(evidences.save).not.toHaveBeenCalled();
   });
 });

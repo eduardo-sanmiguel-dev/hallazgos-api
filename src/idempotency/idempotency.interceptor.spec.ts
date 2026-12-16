@@ -119,9 +119,46 @@ describe('IdempotencyInterceptor', () => {
       7,
       KEY,
       'POST /api/v1/evidences',
+      null,
     );
     expect(service.complete).toHaveBeenCalledWith(7, KEY, 201, 'ok');
     expect(response.setHeader).not.toHaveBeenCalled();
+  });
+
+  it('calcula hash determinista para JSON (sin depender del orden de llaves) y omite hash en multipart', async () => {
+    service.claim.mockResolvedValue({ kind: 'new' });
+    const reqA = Object.assign(
+      buildRequest({
+        'idempotency-key': KEY,
+        'content-type': 'application/json',
+      }),
+      { body: { b: [1, undefined], a: { y: 2, x: 1, z: undefined } } },
+    );
+    const reqB = Object.assign(
+      buildRequest({
+        'idempotency-key': KEY,
+        'content-type': 'application/json',
+      }),
+      { body: { a: { x: 1, y: 2 }, b: [1, null] } },
+    );
+    const reqMultipart = Object.assign(
+      buildRequest({
+        'idempotency-key': KEY,
+        'content-type': 'multipart/form-data; boundary=abc',
+      }),
+      { body: { a: 1 } },
+    );
+
+    await run(reqA);
+    await run(reqB);
+    await run(reqMultipart);
+
+    const hashA = service.claim.mock.calls[0][3];
+    const hashB = service.claim.mock.calls[1][3];
+    const hashMultipart = service.claim.mock.calls[2][3];
+    expect(hashA).toMatch(/^[a-f0-9]{64}$/);
+    expect(hashA).toBe(hashB);
+    expect(hashMultipart).toBeNull();
   });
 
   it('clave terminada: devuelve la respuesta guardada sin ejecutar el endpoint y después de leer el cuerpo', async () => {

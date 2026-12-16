@@ -1,5 +1,3 @@
-import { UseGuards } from '@nestjs/common';
-import { AdminGuard } from '../shared/guards/admin.guard.js';
 import {
   Controller,
   Get,
@@ -7,10 +5,14 @@ import {
   Body,
   Patch,
   Param,
+  ParseIntPipe,
   Delete,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 
+import { AdminGuard } from '../shared/guards/admin.guard.js';
+import { RequestContextService } from '../shared/services/request-context.service.js';
 import { ProcessesService } from './processes.service.js';
 import {
   CreateProcessesDto,
@@ -25,6 +27,7 @@ export class ProcessesController {
   constructor(
     private readonly processesService: ProcessesService,
     private readonly cache: CacheService,
+    private readonly requestContext: RequestContextService,
   ) {}
 
   @Post()
@@ -35,29 +38,33 @@ export class ProcessesController {
 
   @Get()
   findAll(@Query() queryProcessesDto: QueryProcessesDto) {
-    // Igual para todos los usuarios: caché compartido (ver cachedCatalog).
-    return cachedCatalog(this.cache, 'processes', queryProcessesDto, () =>
-      this.processesService.findAll(queryProcessesDto),
+    // Aislado por las plantas del usuario: la llave de caché incluye su alcance.
+    return cachedCatalog(
+      this.cache,
+      'processes',
+      queryProcessesDto,
+      () => this.processesService.findAll(queryProcessesDto),
+      this.requestContext.sortedManufacturingPlantIds,
     );
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.processesService.findOne(+id);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.processesService.findOne(id);
   }
 
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() updateProcessesDto: UpdateProcessesDto,
   ) {
-    return this.processesService.update(+id, updateProcessesDto);
+    return this.processesService.update(id, updateProcessesDto);
   }
 
   @Delete(':id')
   @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.processesService.remove(+id);
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.processesService.remove(id);
   }
 }
