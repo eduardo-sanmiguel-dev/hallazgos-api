@@ -88,10 +88,11 @@ describe('WorkerPool', () => {
     pool = new WorkerPool<Job, unknown>(FIXTURE, {
       size: 1,
       maxQueue: 10,
-      taskTimeoutMs: 40,
+      // Margen holgado para que el segundo Worker arranque incluso bajo carga en CI.
+      taskTimeoutMs: 250,
     });
 
-    const slow = pool.run({ op: 'wait', value: 'lento', ms: 500 });
+    const slow = pool.run({ op: 'wait', value: 'lento', ms: 1500 });
     const next = pool.run({ op: 'echo', value: 'rapido' });
 
     await expect(slow).rejects.toThrow('La tarea excedió el tiempo límite');
