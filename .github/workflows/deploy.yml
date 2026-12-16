@@ -65,7 +65,10 @@ jobs:
     timeout-minutes: 20
     services:
       redis:
-        image: redis:7.4-alpine
+        # Imágenes oficiales de Docker desde el espejo público de AWS: Docker Hub
+        # empezó a rechazar los pulls anónimos del runner ("authentication
+        # required") y dejaba el deploy sin correr.
+        image: public.ecr.aws/docker/library/redis:7.4-alpine
         ports:
           - '6379:6379'
         options: >-
@@ -74,8 +77,9 @@ jobs:
           --health-timeout 3s
           --health-retries 10
       postgres:
-        # Keep aligned with production and compose.ci.yaml.
-        image: postgres:18.6
+        # Keep aligned with production and compose.ci.yaml (same official image,
+        # pulled from the AWS public mirror of Docker Official Images).
+        image: public.ecr.aws/docker/library/postgres:18.6
         env:
           POSTGRES_USER: hallazgos_ci
           POSTGRES_PASSWORD: hallazgos_ci_only
