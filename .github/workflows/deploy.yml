@@ -134,11 +134,51 @@ jobs:
       group: deploy-production-api
       cancel-in-progress: false
     steps:
+      # A veces la conexión desde el runner al VPS se pierde ("dial tcp: i/o
+      # timeout") y basta con volver a intentar. Primero se espera a que el
+      # puerto SSH responda y luego hay un segundo intento. Repetir es seguro:
+      # hallazgos-api.sh toma un candado (flock) y hace reset a origin/main,
+      # las migraciones ya aplicadas se saltan y cada release es inmutable.
+      - name: Esperar a que el VPS acepte conexiones SSH
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          PORT: ${{ secrets.VPS_PORT || '22' }}
+        run: |
+          for attempt in $(seq 1 12); do
+            if timeout 10 bash -c "exec 3<>/dev/tcp/$HOST/$PORT"; then
+              echo "Puerto SSH disponible (intento $attempt)."
+              exit 0
+            fi
+            echo "Sin respuesta del puerto SSH (intento $attempt/12); reintento en 15 s."
+            sleep 15
+          done
+          echo "::warning::El puerto SSH no respondió; se intenta el deploy de todos modos."
+
       - name: Deploy por SSH
+        id: deploy
+        continue-on-error: true
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_PORT }}
+          timeout: 60s
+          script: bash ~/scripts/hallazgos-api.sh
+
+      - name: Pausa antes de reintentar
+        if: steps.deploy.outcome == 'failure'
+        run: |
+          echo "::warning::Falló el primer intento de deploy; se reintenta en 30 s."
+          sleep 30
+
+      - name: Deploy por SSH (reintento)
+        if: steps.deploy.outcome == 'failure'
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT }}
+          timeout: 60s
           script: bash ~/scripts/hallazgos-api.sh
