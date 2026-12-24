@@ -42,18 +42,25 @@ if not backup.exists():
     backup.write_text(json.dumps(original, indent=2))
 
 # Reuse the authorized Telegram destination without copying its credentials.
-template = request('/api/default/alerts/templates/telegram_correos')
-body = json.loads(template['body'])
-body['text'] = 'ComportArte: estado de la cola de correos\n\n{rows}\n\nRevisa ComportArte - Correos y los logs de MailWorker en OpenObserve.'
-template.update(name='telegram_cola_correos', body=json.dumps(body, ensure_ascii=False), isDefault=False)
-try:
-    request('/api/default/alerts/templates/telegram_cola_correos')
-except urllib.error.HTTPError as error:
-    if error.code != 404:
-        raise
-    request('/api/default/alerts/templates', template, 'POST')
-else:
-    request('/api/default/alerts/templates/telegram_cola_correos', template, 'PUT')
+base_template = request('/api/default/alerts/templates/telegram_correos')
+TEMPLATES = {
+    'telegram_cola_correos': 'ComportArte: estado de la cola de correos\n\n{rows}\n\nRevisa ComportArte - Correos y los logs de MailWorker en OpenObserve.',
+    # Recovery is informational: it must not read like an incident.
+    'telegram_correos_recuperado': '✅ ComportArte: el envío de correos está activo (worker reiniciado o cuenta reanudada). No requiere acción.\n\n{rows}',
+}
+for template_name, text in TEMPLATES.items():
+    template = copy.deepcopy(base_template)
+    body = json.loads(template['body'])
+    body['text'] = text
+    template.update(name=template_name, body=json.dumps(body, ensure_ascii=False), isDefault=False)
+    try:
+        request('/api/default/alerts/templates/' + template_name)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        request('/api/default/alerts/templates', template, 'POST')
+    else:
+        request('/api/default/alerts/templates/' + template_name, template, 'PUT')
 
 names = {a['name']: a['alert_id'] for a in alerts}
 ids = {}
@@ -71,8 +78,11 @@ for name, kind in [('correo_outbox_atencion', 'error'),
         a.pop(key, None)
     # Provisioning again must not disable an already activated rule.
     enabled = ACTIVATE or (name in names and next(x['enabled'] for x in alerts if x['name'] == name))
-    a.update(name=name, enabled=enabled, template='telegram_cola_correos',
-             description='Cola persistente: errores que requieren intervencion, recuperacion o falta de heartbeat. Silencio 30 min.')
+    a.update(name=name, enabled=enabled,
+             template='telegram_correos_recuperado' if kind == 'recovery' else 'telegram_cola_correos',
+             description='Aviso informativo: el worker de correos arranco o la cuenta SMTP se reanudo. No requiere accion. Silencio 30 min.'
+             if kind == 'recovery' else
+             'Cola persistente: errores que requieren intervencion o falta de heartbeat. Silencio 30 min.')
     if kind == 'heartbeat':
         a['is_real_time'] = False
         a['query_condition'] = {'type': 'sql', 'sql': '''SELECT 'El worker de correos no emitio heartbeat en los ultimos 2 minutos. Revisar PM2, Redis y PostgreSQL.' AS message FROM "api_comportarte" WHERE context='MailWorker' AND message LIKE '%mail_heartbeat%' HAVING COUNT(*)=0'''}
